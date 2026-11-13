@@ -1,0 +1,4 @@
+MathJax 3.2.2, es5 browser distribution
+https://registry.npmjs.org/mathjax/-/mathjax-3.2.2.tgz
+https://github.com/mathjax/MathJax/tree/3.2.2
+License: Apache-2.0 (see LICENSE).

@@ -1,0 +1,3 @@
+Mozilla PDF.js v6.5.438 legacy generic viewer
+https://github.com/mozilla/pdf.js/releases/download/v6.5.438/pdfjs-6.5.438-legacy-dist.zip
+Unmodified distribution; dashboard integration lives in app/static/manuscript.js.

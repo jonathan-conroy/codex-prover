@@ -1,0 +1,82 @@
+# Architecture
+
+Codex Prover is a Python web application around native Codex goals, not a
+separate model API client or a fixed-round author/critic loop.
+
+```text
+Browser (local or over SSH)
+    |
+Flask / Waitress dashboard + controller ── SQLite and project files
+    |                                      |
+    | Unix-socket JSON-RPC                   └── bounded PDF compilation
+    |
+Separate Codex app-server services per account
+    ├── research: persistent lead goal + up to 3 native helpers
+    └── discussion: separate saved conversation, no goal or helpers
+```
+
+## Research and context
+
+The lead owns the canonical manuscript and integrates helper reports. Helpers
+get focused assignments and separate output directories; the lead can reuse
+their conversations through follow-ups. They do not delegate further.
+
+Each project workspace contains:
+
+| File/directory | Purpose |
+| --- | --- |
+| `problem.md`, `attachments/` | Exact target and user-provided sources |
+| `STATUS.md` | Concise current checkpoint |
+| `sources.md` | Guide to reference material and its hypotheses |
+| `MAP.md` | Lead-maintained index of results, obstructions, and unfinished ideas |
+| `manuscript/` | Authoritative LaTeX notes and all compilation dependencies |
+| `helpers/`, `experiments/` | Supporting reports, code, and computation artifacts |
+| `finalization.md` | Final result and review provenance, when complete |
+
+`MAP.md` is created and maintained by the lead as research develops. Large
+artifacts stay in files; prompts encourage concise briefs and selected reading.
+The templates in `prompts/` define the research standards and roles. Shared and
+helper instructions are installed when a project is created; the lead and
+discussion standing instructions are refreshed when their conversations resume.
+
+A complete claimed proof or counterexample is frozen using `snapshot-candidate`.
+A fresh referee reviews that candidate, occupying one helper slot. The lead
+addresses blocking findings and makes a final cleanup pass. The controller
+records acceptance and requires both a recorded acceptance and `finalization.md`
+before displaying a completed goal as finished. Re-review after substantive
+edits is an agent instruction, not a machine-checked proof of equivalence.
+
+## Control and discussion
+
+The controller sets a continuation deadline and pauses the native goal with
+automatic origin. It does not kill active turns, helpers, or computations at the
+deadline. Pauses can therefore run long. Runtime outages are reconciled against
+loaded threads; missing research threads are marked interrupted and require
+explicit activation. Reboot recovery is not automatic research resumption.
+
+Discussion uses a separate persistent thread and a stable project snapshot.
+It reads relevant files on demand, can reason about new mathematics, and can
+prepare downloadable files in its own writable directory. It cannot edit the
+lead's research through the app's tools. Public assignment/activity records are
+available on request, not attached to every question. Guidance is a separate
+explicit user action; normal delivery occurs before the next research turn.
+
+Accounts have separate Codex homes and conversations. Switching accounts between
+sessions preserves project files, but an account without a saved conversation
+starts with the files rather than the other account's conversation history.
+
+## Implementation map
+
+- `app/server.py`: HTTP routes, rendered Markdown, uploads/downloads, dashboard.
+- `app/core.py`: sessions, goals, guidance, snapshots, accounts, activity records.
+- `app/protocol.py`: JSON-RPC; uncertain mutations are not blindly retried.
+- `app/runtime.py`, `app/config.py`: native process launch and installation settings.
+- `app/activity.py`, `app/ui.py`: public task index and resource/time metrics.
+- `app/pdf_refs.py`, `app/static/manuscript.js`: LaTeX-label links into stock PDF.js.
+- `tools/install.py`, `tools/login.py`: Linux services and isolated account sign-in.
+
+The UI is ordinary server templates, CSS, and JavaScript; no Node build is
+required. MathJax and PDF.js are bundled for local serving. Research and
+discussion runtime processes share a configurable systemd memory ceiling and
+ordinary OS CPU scheduling. This version deliberately supports one active
+research project and does not implement a separate computation queue.

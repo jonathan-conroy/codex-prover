@@ -1,0 +1,3 @@
+# Preserve upstream distributions and keep repository language stats useful.
+app/static/mathjax/** linguist-vendored -whitespace
+app/static/pdfjs/** linguist-vendored -whitespace

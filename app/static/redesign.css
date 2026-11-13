@@ -1,0 +1,485 @@
+/* ==========================================================================
+   Codex Research Dashboard: stylesheet
+   --------------------------------------------------------------------------
+   One file: design tokens, base styles, layout, components, responsive rules.
+   Light and dark themes come entirely from the tokens below; components
+   only reference var(--token) values.
+
+   Sections
+     1. Design tokens (light, dark)
+     2. Base
+     3. App shell and routing
+     4. Page header
+     5. Buttons and small controls
+     6. Project page: panes and tabs
+     7. Project page: Overview, Manuscript, Settings and resources
+     8. Project page: Questions and Guidance logs
+     9. Message boxes and file chips
+    10. Home page: project list, hidden projects, accounts panel
+    11. New project page
+    12. Dialog, toast, highlight
+    13. Narrow screens (<= 999px, <= 760px, <= 560px)
+   ========================================================================== */
+
+
+/* 1. Design tokens -------------------------------------------------------- */
+
+:root{
+  --bg:#f5f7f3;            /* page background */
+  --surface:#ffffff;       /* cards, panes, popovers */
+  --ink:#25312e;           /* primary text */
+  --muted:#69746f;         /* secondary text */
+  --faint:#8b958f;         /* tertiary text, separators */
+  --line:#dce4de;          /* hairlines */
+  --line-strong:#c7d3ca;   /* input borders */
+  --accent:#20654e;        /* primary actions, links, running */
+  --accent-ink:#ffffff;    /* text on --accent */
+  --accent-soft:#e3ece5;   /* focus rings, soft fills */
+  --accent-text:#22553f;   /* text on soft accent fills */
+  --tint:#edf1eb;          /* user bubbles, secondary buttons, hovers */
+  --tint-2:#f6f8f4;        /* row hover */
+  --guide:#2c5675;         /* guidance channel */
+  --guide-ink:#ffffff;
+  --guide-soft:#e9f0f6;
+  --guide-line:#b7cbdb;
+  --amber:#8a5a00;         /* paused, queued, "In review" */
+  --amber-soft:#f6ecd8;
+  --slate:#55625d;         /* "Open" status icon */
+  --warn:#9a3e30;          /* validation messages */
+  --page-filter:none;      /* applied to rendered manuscript pages */
+  color-scheme:light;
+  box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px);
+  padding-bottom:env(safe-area-inset-bottom,0px);
+}
+/* Dark theme follows the OS setting; data-theme="light"/"dark" on <html> forces one. */
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#131916;--surface:#1a211e;--ink:#e2e8e4;--muted:#9ca8a2;--faint:#7f8b85;
+    --line:#2b3632;--line-strong:#3b4843;
+    --accent:#6dc4a0;--accent-ink:#0b1c15;--accent-soft:#1d3329;--accent-text:#a6dbc3;
+    --tint:#232c28;--tint-2:#1e2622;
+    --guide:#94bedd;--guide-ink:#0d1a24;--guide-soft:#1b2a36;--guide-line:#36506a;
+    --amber:#e4b866;--amber-soft:#352b18;--slate:#aeb8b3;--warn:#ea9585;
+    --page-filter:brightness(.88);
+    color-scheme:dark;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#131916;--surface:#1a211e;--ink:#e2e8e4;--muted:#9ca8a2;--faint:#7f8b85;
+  --line:#2b3632;--line-strong:#3b4843;
+  --accent:#6dc4a0;--accent-ink:#0b1c15;--accent-soft:#1d3329;--accent-text:#a6dbc3;
+  --tint:#232c28;--tint-2:#1e2622;
+  --guide:#94bedd;--guide-ink:#0d1a24;--guide-soft:#1b2a36;--guide-line:#36506a;
+  --amber:#e4b866;--amber-soft:#352b18;--slate:#aeb8b3;--warn:#ea9585;
+  --page-filter:brightness(.88);
+  color-scheme:dark;
+}
+
+
+/* 2. Base ----------------------------------------------------------------- */
+
+*,*::before,*::after{box-sizing:inherit}
+[hidden]{display:none!important}
+html{height:100%;scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit}
+a{color:var(--accent)}
+p{margin:0}
+h1,h2,h3{margin:0}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.small{font-size:13px}
+.muted{color:var(--muted)}
+.short{display:none}       /* short label variants, shown on narrow screens */
+
+
+/* 3. App shell and routing -------------------------------------------------
+   Wide screens: .app fills the window exactly and each pane scrolls on its own,
+   so the page grows with the window and never scrolls as a whole.
+   .app[data-route] picks the visible page: home | new | project.           */
+
+.app{position:relative;height:100%;display:flex;flex-direction:column;overflow:hidden}
+.wrap{width:100%;max-width:1560px;margin:0 auto;padding-left:clamp(24px,3.5vw,56px);padding-right:clamp(24px,3.5vw,56px)}
+.home,.newp{flex:1;min-height:0;overflow:auto}
+.app:not([data-route="home"]) .home,
+.app:not([data-route="new"]) .newp{display:none}
+.app[data-route="home"] #projhead,.app[data-route="home"] .mtabs,.app[data-route="home"] .panes,
+.app[data-route="new"] #projhead,.app[data-route="new"] .mtabs,.app[data-route="new"] .panes{display:none}
+
+
+/* 4. Page header ----------------------------------------------------------
+   Two lines on the left (title; then actions and state), usage meter right. */
+
+.projhead{flex:none;display:flex;align-items:center;justify-content:space-between;gap:24px;padding-top:20px;padding-bottom:18px}
+.home .projhead,.newp .projhead{padding-top:44px;padding-bottom:24px}
+.ph-main{display:flex;flex-direction:column;align-items:flex-start;gap:8px;min-width:0}
+.ph-title{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;min-width:0}
+.projhead h1{font-size:24px;line-height:1.25;letter-spacing:-.4px;font-weight:650;margin:0;overflow-wrap:anywhere}
+.backbtn{display:inline-flex;align-items:center;justify-content:center;flex:none;width:32px;height:32px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink)}
+.backbtn:hover{background:var(--tint)}
+
+.stateline{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;font-size:13.5px;color:var(--muted)}
+.stateline .btn{padding:4px 10px;font-size:13px;gap:6px}
+.stateline .btn.quiet{padding:4px 6px}
+.st-text{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
+.live{position:relative;flex:none;width:8px;height:8px;border-radius:50%;background:var(--accent)}
+.live::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:2px solid var(--accent);opacity:0;animation:pulse 2.6s ease-out infinite}
+@keyframes pulse{0%{transform:scale(.6);opacity:.55}75%,100%{transform:scale(1.3);opacity:0}}
+
+/* Usage meter: account name, bar, % left; reset time under the bar. */
+.meter{display:grid;grid-template-columns:auto 84px auto;align-items:center;column-gap:8px;font-size:12.5px;line-height:1.35}
+.projhead .meter{flex:none}
+.meter .acct{color:var(--ink);font-weight:600}
+.meter .val{color:var(--ink);font-variant-numeric:tabular-nums}
+.meter .bar{position:relative;height:6px;border-radius:99px;background:var(--line)}
+.meter .fill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--accent)}
+.meter .note{grid-column:2/-1;font-size:12px;color:var(--muted);white-space:nowrap}
+
+
+/* 5. Buttons and small controls ------------------------------------------- */
+
+.btn{display:inline-flex;align-items:center;gap:7px;border:1px solid transparent;border-radius:8px;padding:8px 14px;font-size:14px;font-weight:650;line-height:1.2;cursor:pointer;background:var(--tint);color:var(--accent-text);text-decoration:none;white-space:nowrap}
+.btn:hover{filter:brightness(.96)}
+.btn.primary{background:var(--accent);color:var(--accent-ink)}
+.btn.guide{background:var(--guide);color:var(--guide-ink)}
+.btn.quiet{background:transparent;color:var(--accent);padding:8px 10px}
+.btn.sm{padding:6px 11px;font-size:13.5px}
+.btn:disabled{opacity:.45;cursor:not-allowed;filter:none}
+.btn svg{flex:none}
+
+/* Small icon or text button used inside rows (Hide, Unhide, Rename, Remove). */
+.pbtn{display:inline-flex;align-items:center;justify-content:center;height:30px;min-width:30px;padding:0 6px;border:0;border-radius:7px;background:transparent;color:var(--muted);font-size:13px;font-weight:650;cursor:pointer;white-space:nowrap}
+.pbtn:hover{background:var(--tint);color:var(--ink)}
+
+.linkbtn{background:none;border:0;padding:0;color:var(--guide);font-size:13.5px;cursor:pointer}
+.linkbtn:disabled{opacity:.45;cursor:not-allowed}
+.goto{display:inline-block;margin-top:6px;font-size:13.5px;color:var(--accent);background:none;border:0;padding:0;cursor:pointer}
+
+/* Disclosure chevron: points right, rotates down when [aria-expanded="true"]. */
+.chev{flex:none;width:7px;height:7px;border-right:1.6px solid var(--muted);border-bottom:1.6px solid var(--muted);transform:rotate(-45deg);transition:transform .15s ease;margin:0 5px 0 3px}
+[aria-expanded="true"] > .chev{transform:rotate(45deg) translate(-1px,-1px)}
+
+select,input[type=number]{font:inherit;font-size:14px;padding:7px 9px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink);width:100%}
+select:disabled,input:disabled{opacity:.6;cursor:not-allowed;background:var(--tint-2)}
+
+
+/* 6. Project page: panes and tabs ------------------------------------------ */
+
+.panes{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(420px,1.2fr);gap:24px;padding-bottom:24px}
+.pane{min-height:0;display:flex;flex-direction:column;background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.ltabs{flex:none;display:flex;gap:8px;padding:0 18px;border-bottom:1px solid var(--line)}
+.tab{background:none;border:0;border-bottom:2px solid transparent;margin-bottom:-1px;padding:12px 8px 10px;font-size:14px;font-weight:650;color:var(--muted);cursor:pointer;white-space:nowrap}
+.tab:hover{color:var(--ink)}
+.tab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--accent)}
+.views{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+.view{padding:22px 26px 44px;max-width:880px}
+.view[hidden]{display:none}
+.mtabs{display:none}       /* the tab bar used on narrow screens */
+
+.section{margin-top:30px;scroll-margin-top:14px}
+.section:first-child{margin-top:0}
+.section h2{font-size:16px;font-weight:650;letter-spacing:-.15px;margin-bottom:8px}
+
+
+/* 7. Project page: Overview, Manuscript, Settings and resources ------------ */
+
+/* Overview: research status (Open / In review / Resolved), then the abstract. */
+.verdict + .section{margin-top:16px}
+.vline{display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px}
+.vlabel{display:inline-flex;align-items:center;gap:8px;font-size:19px;font-weight:650;letter-spacing:-.3px;line-height:1.3}
+.vmark{display:inline-flex;color:var(--slate)}
+.verdict.review .vmark{color:var(--amber)}
+.verdict.solved .vmark{color:var(--accent)}
+.abs{font-size:15px;line-height:1.65;max-width:70ch}
+
+/* Manuscript */
+.ms-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px 20px;flex-wrap:wrap}
+.ms-title{font-size:17px;font-weight:650;letter-spacing:-.2px}
+.version{margin-top:3px;font-size:13.5px;color:var(--muted)}
+.ms-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pages{display:grid;gap:22px;margin-top:20px}
+.page{margin:0;scroll-margin-top:14px}
+.sheet{background:#fff;border:1px solid var(--line);border-radius:3px;box-shadow:0 1px 3px rgba(20,30,25,.08);overflow:hidden}
+.sheet img{display:block;width:100%;height:auto;filter:var(--page-filter)}
+.page figcaption{margin-top:6px;text-align:center;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+
+/* Settings and resources */
+.settings-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px;margin:12px 0 4px;padding:14px;border:1px solid var(--line);border-radius:10px}
+.settings-form label{display:grid;gap:4px;font-size:13.5px;font-weight:650}
+.settings-form .wide{grid-column:1/-1}
+.settings-form .row{grid-column:1/-1;display:flex;gap:8px;justify-content:flex-end}
+.stats{margin-top:14px;font-size:14px;font-variant-numeric:tabular-nums}
+.st{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:24px;padding:3px 0}
+.st .k{color:var(--muted)}
+.st .v{text-align:right}
+.st .help{display:none;grid-column:1/-1;font-size:12.5px;color:var(--faint);line-height:1.45;padding-bottom:4px}
+.stats.show-help .help{display:block}
+
+
+/* 8. Project page: Questions and Guidance logs ----------------------------- */
+
+.rhead{flex:none;display:flex;align-items:center;gap:12px;padding:9px 16px;border-bottom:1px solid var(--line)}
+.logtoggle{display:inline-flex;padding:3px;gap:2px;border-radius:10px;background:var(--tint)}
+.lt{display:inline-flex;align-items:center;gap:8px;background:none;border:0;border-radius:8px;padding:5px 16px;font-size:14px;font-weight:650;color:var(--muted);cursor:pointer;white-space:nowrap}
+.lt:hover{color:var(--ink)}
+.lt[aria-selected="true"]{background:var(--surface);color:var(--ink);box-shadow:0 1px 2px rgba(0,0,0,.1)}
+.lt[data-log="guidance"][aria-selected="true"]{color:var(--guide)}
+.qbadge{font-size:11.5px;font-weight:650;padding:0 7px;border-radius:99px;background:var(--amber-soft);color:var(--amber);line-height:1.6}
+.qbadge[hidden]{display:none}
+
+.thread{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;overflow-anchor:none;padding:18px 20px 12px;display:flex;flex-direction:column;gap:18px}
+.thread[hidden]{display:none}
+
+/* Message text (answers, bubbles, notes) */
+.prose p{margin:.5em 0}
+.prose > :first-child{margin-top:0}
+.prose > :last-child{margin-bottom:0}
+.prose ul{margin:.5em 0;padding-left:1.25em}
+.prose li{margin:.3em 0}
+.prose li > p{margin:.2em 0}
+.prose blockquote{margin:.6em 0;padding:1px 0 1px 13px;border-left:3px solid var(--line-strong)}
+.prose code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.87em;background:var(--tint);padding:.1em .35em;border-radius:4px}
+.prose .display{text-align:center;margin:.7em 0;overflow-x:auto}
+
+/* Questions log: a turn is your bubble, optional working notes, then the answer. */
+.turn{display:flex;flex-direction:column;gap:9px}
+.msg-user{align-self:flex-end;max-width:88%;background:var(--tint);border-radius:14px 14px 4px 14px;padding:9px 14px}
+.msg-files{align-self:flex-end;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;max-width:88%}
+.notes-wrap{font-size:13px}
+.notes-toggle{display:flex;align-items:center;gap:6px;max-width:100%;background:none;border:0;padding:1px 0;color:var(--muted);cursor:pointer;text-align:left}
+.notes-toggle .first{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.notes-toggle .count{flex:none;color:var(--faint)}
+.notes-toggle .openlabel{display:none}
+.notes-toggle[aria-expanded="true"] .first,.notes-toggle[aria-expanded="true"] .count{display:none}
+.notes-toggle[aria-expanded="true"] .openlabel{display:inline}
+.notes{margin:6px 0 2px 5px;padding:0 0 0 12px;border-left:2px solid var(--line);color:var(--muted);font-size:13.5px}
+.notes[hidden]{display:none}
+.pending{color:var(--muted);font-size:13px}
+
+/* Timeline markers (session started/ended, guidance sent) */
+.event{display:flex;align-items:center;gap:12px;font-size:12.5px;color:var(--muted);text-align:center;line-height:1.45}
+.event::before,.event::after{content:"";flex:1;min-width:16px;height:1px;background:var(--line)}
+.event .ev{max-width:82%}
+.event .when{color:var(--faint);white-space:nowrap;margin-left:6px}
+.evlink{background:none;border:0;padding:0;font-size:12.5px;color:var(--guide);cursor:pointer;text-decoration:underline;text-decoration-color:var(--guide-line);text-underline-offset:2px}
+
+/* Guidance log: your guidance as blue bubbles, each with a delivery status. */
+.gturn{display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+.msg-guide{max-width:88%;background:var(--guide-soft);border:1px solid var(--guide-line);border-radius:14px 14px 4px 14px;padding:9px 14px}
+.gstatus{display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:4px 10px;max-width:88%;font-size:12.5px;color:var(--muted);text-align:right}
+.gstate{font-size:12px;font-weight:650;padding:0 8px;border-radius:99px;background:var(--guide-soft);color:var(--guide);line-height:1.6}
+.gstate.queued{color:var(--amber)}
+
+
+/* 9. Message boxes and file chips -------------------------------------------
+   One field holds the paperclip and the text; the send button sits beside it. */
+
+.composer{flex:none;border-top:1px solid var(--line);padding:12px 16px 14px;background:var(--surface)}
+.composer[hidden]{display:none}
+.cbottom{display:flex;align-items:flex-end;gap:8px}
+.cbottom .btn{height:46px}
+.field{flex:1;min-width:0;display:flex;align-items:flex-end;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface)}
+.field:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.field textarea{flex:1;min-width:0;display:block;min-height:44px;max-height:220px;overflow-y:hidden;resize:none;font:inherit;font-size:15px;line-height:1.5;padding:10px 12px 10px 2px;border:0;border-radius:10px;background:transparent;color:var(--ink);outline:none}
+.attach{flex:none;display:inline-flex;align-items:center;justify-content:center;width:40px;height:44px;border:0;border-radius:9px;background:transparent;color:var(--muted);cursor:pointer}
+.attach:hover{color:var(--ink);background:var(--tint)}
+.guide-composer .field{border-color:var(--guide-line);background:var(--guide-soft)}
+.guide-composer .field:focus-within{border-color:var(--guide);box-shadow:0 0 0 3px var(--guide-soft)}
+.guide-composer .attach{color:var(--guide)}
+.guide-composer .attach:hover{background:var(--guide-line)}
+
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.chips[hidden]{display:none}
+.chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:3px 7px 3px 9px;border-radius:8px;background:var(--tint);border:1px solid var(--line);font-size:13px;line-height:1.5;color:var(--ink)}
+.chip svg{flex:none;color:var(--muted)}
+.chip .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:240px}
+.chip .sz{color:var(--muted);white-space:nowrap}
+.chip-x{border:0;background:none;color:var(--muted);cursor:pointer;font-size:16px;line-height:1;padding:0 3px;border-radius:4px}
+.chip-x:hover{color:var(--ink);background:var(--line)}
+
+
+/* 10. Home page --------------------------------------------------------------- */
+
+/* Project list: one row per project; the title link covers the whole row. */
+.plist{background:var(--surface);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:32px}
+.prow{position:relative;display:grid;grid-template-columns:minmax(0,1fr) 150px 320px 34px 12px;align-items:center;column-gap:20px;padding:16px 20px;color:var(--ink);text-decoration:none}
+.prow + .prow{border-top:1px solid var(--line)}
+.prow:hover{background:var(--tint-2)}
+.prow:has(.pt:focus-visible){box-shadow:inset 0 0 0 2px var(--accent)}
+.pt{font-size:15.5px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);text-decoration:none}
+.pt::after{content:"";position:absolute;inset:0}
+.pt:focus-visible{outline:none}
+.pmeta{display:contents}
+.pflag{display:inline-flex;align-items:center;gap:8px;font-size:14px}
+.pflag svg{flex:none;color:var(--slate)}
+.pflag.review svg{color:var(--amber)}
+.pflag.solved svg{color:var(--accent)}
+.psess{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted);white-space:nowrap}
+.psess .pp{display:inline-flex;color:var(--amber)}
+.pact{position:relative;z-index:1;display:flex;justify-content:flex-end}
+.pbtn.arch{opacity:0;transition:opacity .15s}            /* Hide: appears on row hover */
+.prow:hover .pbtn.arch,.prow:focus-within .pbtn.arch{opacity:1}
+.pbtn.restore{color:var(--accent)}                         /* Unhide */
+.pchev{width:7px;height:7px;border-right:1.6px solid var(--faint);border-bottom:1.6px solid var(--faint);transform:rotate(-45deg)}
+.prow.is-archived .pt{font-weight:500;color:var(--muted)}
+.pempty{padding:18px 20px;font-size:14px;color:var(--muted)}
+
+/* Hidden projects: a collapsed section under the list. */
+.parch{margin:-12px 0 32px}
+.parch-head{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:6px 2px;font-size:14px;font-weight:650;color:var(--muted);cursor:pointer}
+.parch-head:hover{color:var(--ink)}
+.parch-head .count{margin-left:2px;font-weight:450;color:var(--faint)}
+.parch .plist{margin:8px 0 0}
+
+/* Accounts: a quiet header button that opens a panel. */
+.acct-wrap{position:relative;flex:none}
+.btn.acct-btn{color:var(--muted);gap:8px}
+.btn.acct-btn:hover,.btn.acct-btn[aria-expanded="true"]{color:var(--ink);background:var(--tint)}
+.acct-btn .chev{border-color:currentColor;margin:0 0 0 2px;transform:rotate(45deg) translate(-2px,-2px)}
+.acct-btn[aria-expanded="true"] .chev{transform:rotate(-135deg) translate(-1px,-1px)}
+.acct-pop{position:absolute;right:0;top:calc(100% + 8px);z-index:60;width:min(360px,calc(100vw - 32px));background:var(--surface);border:1px solid var(--line-strong);border-radius:12px;box-shadow:0 14px 36px rgba(0,0,0,.16);padding:6px}
+.acct-pop[hidden]{display:none}
+.acc{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px;padding:10px 10px 12px;border-bottom:1px solid var(--line)}
+.aname{grid-column:1;font-size:14.5px;font-weight:650;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.aname-input{grid-column:1;width:100%;font:inherit;font-size:14.5px;font-weight:650;padding:4px 8px;margin:-3px 0;border:1px solid var(--accent);border-radius:7px;background:var(--surface);color:var(--ink);box-shadow:0 0 0 3px var(--accent-soft);outline:none}
+.acc-acts{grid-column:2;grid-row:1/span 2;display:flex;gap:2px;opacity:0;transition:opacity .15s}
+.acc:hover .acc-acts,.acc:focus-within .acc-acts{opacity:1}
+.aid{grid-column:1;font-size:12.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ause{grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;column-gap:10px;margin-top:8px;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ause.none{display:block;margin-top:6px;color:var(--muted)}
+.abar{position:relative;height:6px;border-radius:99px;background:var(--line)}
+.afill{position:absolute;left:0;top:0;bottom:0;border-radius:99px;background:var(--accent)}
+.areset{font-size:12.5px;color:var(--muted);white-space:nowrap}
+.acct-add{display:flex;align-items:center;gap:8px;width:100%;margin-top:4px;padding:9px 10px;border:0;border-radius:8px;background:none;color:var(--accent);font-size:14px;font-weight:650;cursor:pointer;text-align:left}
+.acct-add:hover{background:var(--tint)}
+
+/* Touch screens have no hover: keep row actions visible. */
+@media (hover:none){
+  .pbtn.arch,.acc-acts{opacity:1}
+}
+
+
+/* 11. New project page --------------------------------------------------------- */
+
+.ncol{max-width:808px;margin:0 auto;padding-left:24px;padding-right:24px}
+.nform{margin-bottom:40px;background:var(--surface);border:1px solid var(--line);border-radius:14px;padding:22px 24px 20px}
+.nf{display:grid;gap:6px;margin-bottom:20px}
+.nf-label{font-size:13.5px;font-weight:650}
+.nf input[type=text],.nf textarea{font:inherit;font-size:15px;line-height:1.55;padding:9px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);color:var(--ink);width:100%}
+.nf textarea{min-height:170px;resize:vertical}
+.nf input[type=text]:focus,.nf textarea:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.nf-err{font-size:13px;color:var(--warn)}
+.nf-err[hidden]{display:none}
+.drop{display:flex;align-items:center;justify-content:center;gap:5px;padding:18px;border:1.5px dashed var(--line-strong);border-radius:10px;color:var(--muted);font-size:14px;text-align:center}
+.drop.over{border-color:var(--accent);background:var(--accent-soft);color:var(--accent-text)}
+.drop .linkbtn{color:var(--accent);font-size:14px;text-decoration:underline;text-underline-offset:2px}
+.nf .chips{margin:4px 0 0}
+.np-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
+.np-grid label{display:grid;gap:4px;font-size:13.5px;font-weight:650}
+.np-grid .wide{grid-column:1/-1}
+.np-foot{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;margin-top:22px;padding-top:16px;border-top:1px solid var(--line)}
+.np-foot .note{flex:1;font-size:13px;color:var(--muted)}
+
+
+/* 12. Dialog, toast, highlight ---------------------------------------------------- */
+
+.modal{position:fixed;inset:0;z-index:90;display:flex;align-items:center;justify-content:center;padding:16px;background:rgba(15,22,19,.45)}
+.modal[hidden]{display:none}
+.mcard{width:min(440px,100%);background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:14px;padding:20px 22px 18px;box-shadow:0 18px 48px rgba(0,0,0,.25)}
+.mcard h2{font-size:17px;font-weight:650;margin-bottom:14px}
+.mcard .nf-err{margin-top:10px}
+.mfield{display:grid;gap:6px;margin-bottom:14px}
+.mfield input{font:inherit;font-size:15px;padding:9px 12px;border:1px solid var(--line-strong);border-radius:10px;background:var(--surface);color:var(--ink);width:100%}
+.mfield input:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.signin{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:11px 12px;border:1px dashed var(--line-strong);border-radius:10px;font-size:14px;color:var(--muted)}
+.signin.done{border-style:solid;border-color:transparent;background:var(--accent-soft);color:var(--accent-text)}
+.signin .btn[hidden]{display:none}
+.mfoot{display:flex;justify-content:flex-end;gap:8px;margin-top:18px}
+
+.toast{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 14px);transform:translate(-50%,-8px);opacity:0;pointer-events:none;z-index:80;background:var(--ink);color:var(--surface);padding:8px 14px;border-radius:9px;font-size:13.5px;box-shadow:0 8px 24px rgba(0,0,0,.18);transition:opacity .18s,transform .18s;max-width:calc(100vw - 32px)}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.toast.actionable{pointer-events:auto}
+.toast-undo{margin-left:12px;padding:0;border:0;background:none;color:inherit;font-size:13.5px;font-weight:650;text-decoration:underline;text-underline-offset:2px;cursor:pointer}
+
+/* Brief ring after jumping to something (a manuscript page, a guidance message). */
+.flash{animation:flash 1.9s ease-out}
+@keyframes flash{0%,35%{box-shadow:0 0 0 3px var(--accent)}100%{box-shadow:0 0 0 3px transparent}}
+
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .flash{box-shadow:0 0 0 3px var(--accent)}
+}
+
+
+/* 13. Narrow screens ----------------------------------------------------------------
+   <= 999px: one column. The page scrolls; a sticky tab bar switches between
+   Overview, Messages, Manuscript and Settings; the message box is pinned to the
+   bottom of the screen. JS keeps --mtabs-h and --composer-h up to date.        */
+
+@media (max-width:999px){
+  body{height:auto}
+  .app{height:auto;overflow:visible;display:block}
+  .wrap{padding-left:16px;padding-right:16px}
+  .home,.newp{overflow:visible}
+  .ncol{padding-left:16px;padding-right:16px}
+
+  .projhead{flex-direction:column;align-items:stretch;gap:8px;padding-top:10px;padding-bottom:12px}
+  .home .projhead,.newp .projhead{padding-top:28px;padding-bottom:16px}
+  .ph-main{gap:6px}
+  .projhead .meter{grid-template-columns:auto 48px auto auto;column-gap:6px;justify-content:start}
+  .meter .note{grid-column:auto;margin-left:4px;font-size:11.5px}
+  .acct-wrap{align-self:flex-start}
+  .acct-pop{left:0;right:auto}
+
+  .mtabs{display:flex;position:sticky;top:env(safe-area-inset-top,0px);z-index:20;background:var(--surface);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .mtabs .tab{flex:1;padding:11px 6px 9px}
+  .panes{display:block;padding:0}
+  .pane{border:0;border-radius:0;overflow:visible}
+  .ltabs{display:none}
+  .views{overflow:visible}
+  .view{padding:18px 16px 34px;max-width:none}
+  .app[data-mview="messages"] .pane-left{display:none}
+  .app:not([data-mview="messages"]) .pane-right{display:none}
+  .section,.page{scroll-margin-top:60px}
+  .settings-form{grid-template-columns:minmax(0,1fr)}
+
+  .rhead{position:sticky;top:calc(env(safe-area-inset-top,0px) + var(--mtabs-h,44px));z-index:19;background:var(--surface)}
+  .thread{overflow:visible;padding:16px 16px calc(var(--composer-h,96px) + 18px)}
+  .composer{position:fixed;left:0;right:0;bottom:0;z-index:25;padding-bottom:calc(14px + env(safe-area-inset-bottom,0px));box-shadow:0 -6px 18px rgba(0,0,0,.07)}
+  .field textarea{font-size:16px}        /* 16px stops iOS from zooming in on focus */
+
+  body::before{content:"";position:fixed;inset:0 0 auto;height:env(safe-area-inset-top,0px);z-index:30;background:var(--surface)}
+}
+
+@media (max-width:760px){
+  .prow{grid-template-columns:minmax(0,1fr) auto 12px;row-gap:5px;padding:14px 16px}
+  .pt{white-space:normal}
+  .pmeta{display:flex;flex-wrap:wrap;gap:4px 16px;grid-column:1;grid-row:2}
+  .pact{grid-column:2;grid-row:1/span 2}
+  .pchev{grid-column:3;grid-row:1/span 2}
+  .ause{max-width:260px}
+  .ause .areset{grid-column:1;grid-row:2}
+  .np-grid{grid-template-columns:minmax(0,1fr)}
+  .nform{padding:18px 16px}
+}
+
+@media (max-width:560px){
+  .composer .long{display:none}
+  .composer .short{display:inline}
+}
+
+/* Integration with the live PDF preview and account controls. */
+#pdf-frame{display:block;width:100%;height:76vh;min-height:540px;border:1px solid var(--line);border-radius:4px;background:var(--surface)}
+#notice:not([hidden]){position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:100;max-width:min(640px,calc(100vw - 24px));padding:9px 14px;background:var(--warn);color:#fff;border-radius:9px;box-shadow:0 5px 18px #0003}
+.btn.is-pending{opacity:.72;cursor:progress}
+.btn.is-done{box-shadow:0 0 0 3px var(--accent-soft)}
+.btn.is-error{box-shadow:0 0 0 3px var(--warn)}
+.account-settings{display:grid;gap:10px;margin:8px;padding:8px;font-size:13px}
+.account-settings label{display:grid;gap:3px}
+.account-settings input,.account-settings select,.settings-form input,.settings-form select,.np-grid input,.np-grid select{min-width:0;width:100%;padding:8px 10px;border:1px solid var(--line-strong);border-radius:8px;background:var(--surface);color:var(--ink);font:inherit}
+.account-settings .btn{justify-self:start}
+.account-options summary{list-style:none}.account-options summary::-webkit-details-marker{display:none}
+.backbtn{font-size:30px;font-weight:300;text-decoration:none;line-height:1}
+.pflag.open{color:var(--slate)}.pflag.in_review{color:var(--amber)}.pflag.resolved{color:var(--accent)}
+@media(max-width:999px){#pdf-frame{height:70vh;min-height:420px}}

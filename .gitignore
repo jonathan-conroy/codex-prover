@@ -1,0 +1,30 @@
+# Private accounts, research, logs, and machine settings
+/data/
+/accounts/
+/projects/
+/state/
+/history/
+/config.local.json
+.env
+.env.*
+!.env.example
+auth.json
+*.sqlite*
+*.db
+*.log
+*.jsonl
+*.pem
+*.key
+/.codex/
+/.agents/
+/.aws/
+# Python and editor outputs
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.DS_Store
+*.swp
+*.zip
