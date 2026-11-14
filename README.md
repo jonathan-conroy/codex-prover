@@ -1,5 +1,9 @@
 # Codex Prover
+---
 
+**AI Notice:** Other than this statement, everything in this repo was written by an LLM. Some prompts are inspired by the [Proof Council](https://github.com/1stproof/batch-3/tree/main/batch-3-submissions/proofcouncil) harness.
+
+---
 A small, self-hosted dashboard for mathematical research using Codex. Give it a
 conjecture and reference files; a persistent lead prover works with up to three
 helpers, maintains a LaTeX manuscript, and asks a fresh referee to check a
