@@ -250,6 +250,49 @@ class Controller:
             record.write_text(json.dumps({'at':ended,'reason':reason,'session':p.get('session'),'workers':workers},indent=2)+'\n')
         logging.error('Project %s interrupted at %s: %s',p['id'],ended,reason)
 
+    def reconcile_discussion(self, p, tid, r, loaded):
+        """Restore a lost subscription or collect its saved answer without starting a turn."""
+        with self.lock:
+            if tid in loaded:
+                r.call('thread/resume', {'threadId':tid, 'excludeTurns':True})
+            turns=r.call('thread/turns/list', {'threadId':tid, 'limit':1, 'itemsView':'summary'}).get('data',[])
+            if not turns:
+                self.store.execute('UPDATE threads SET active=0 WHERE id=?',(tid,))
+                return
+            turn=turns[0]
+            active=tid in loaded and turn['status']=='inProgress'
+            for item in turn.get('items',[]):
+                if item.get('type')=='agentMessage' and item.get('text'):
+                    created=(item.get('completedAtMs') or item.get('startedAtMs') or 0)/1000 or turn.get('completedAt') or time.time()
+                    self.store.execute('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?)',
+                        (item['id'],p['id'],'discussion','assistant',item['text'],created))
+            rows=self.store.rows('SELECT * FROM threads WHERE id=?',(tid,))
+            if rows:
+                t=rows[0]
+                duration=max(0,(turn.get('completedAt') or time.time())-(t['started'] or time.time())) if t['active'] and not active else 0
+                self.store.execute('UPDATE threads SET active=?,seconds=seconds+?,turn_id=? WHERE id=?',
+                    (int(active),duration,turn['id'],tid))
+            if not active and turn['status']!='completed':
+                self.store.execute('INSERT OR IGNORE INTO messages VALUES (?,?,?,?,?,?)',
+                    ('discussion-interrupted-'+turn['id'],p['id'],'discussion','assistant',
+                     'The discussion was interrupted before completing its answer. You can send your question again.',
+                     turn.get('completedAt') or time.time()))
+
+    def recover_discussions(self):
+        for t in self.store.rows("SELECT * FROM threads WHERE kind='discussion' AND active=1"):
+            p=self.store.get(t['project'])
+            key=next((k for k,v in p.get('threads',{}).items() if v==t['id'] and k.endswith('-discussion')),None)
+            if not key:
+                continue
+            try:
+                r=self.rpc(key.split('-')[0],True)
+                loaded=r.call('thread/loaded/list').get('data',[])
+                loaded={v if isinstance(v,str) else v['id'] for v in loaded}
+                self.reconcile_discussion(p,t['id'],r,loaded)
+            except Exception:
+                self.disconnected.setdefault(key,time.time())
+                logging.exception('Discussion recovery pending for %s',t['id'])
+
     def reconcile_connection(self, key, ended):
         """Reattach to surviving work; never resume an unloaded thread."""
         discussion=key.endswith('-discussion');account=key.split('-')[0]
@@ -260,10 +303,7 @@ class Controller:
             tid=p.get('threads',{}).get(key)
             if not tid:continue
             if discussion:
-                if tid not in loaded:
-                    self.store.execute('UPDATE threads SET active=0 WHERE id=?',(tid,))
-                else:
-                    r.call('thread/resume',{'threadId':tid,'excludeTurns':True})
+                self.reconcile_discussion(p,tid,r,loaded)
                 continue
             if p.get('account')!=account or p['state'] not in ('running','finishing','starting'):
                 continue
@@ -937,6 +977,7 @@ class Controller:
 
     def recover(self):
         """Attach only to still-loaded work. A runtime crash never auto-resumes."""
+        self.recover_discussions()
         for p in self.store.projects():
             if p['state'] not in ('running','finishing','starting'):
                 continue

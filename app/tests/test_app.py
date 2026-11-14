@@ -651,7 +651,7 @@ def test_parallel_projects_start_pause_and_resume_independently(c,separate_accou
     assert all(c.store.get(p['id'])['state']=='running' for p in projects[1:])
     client=make_app(c).test_client()
     html=client.get('/projects/'+third['id']).data.decode()
-    assert 'meter-account' in html and 'meter-value' not in html
+    assert 'meter-account' in html and 'meter-value' in html
     data=client.get('/api/projects/'+third['id']).json
     assert data['metrics']['active_helpers']==0
     assert 'usage_change' not in data['metrics'] and 'average_ram_mib' not in data['metrics']
@@ -686,3 +686,30 @@ def test_old_projects_without_imported_catalog(c):
     client=make_app(c).test_client()
     assert b'No old projects have been added.' in client.get('/old-projects').data
     assert b'href="/old-projects"' in client.get('/').data
+
+
+@pytest.mark.parametrize('loaded,ongoing',[(False,False),(True,False),(True,True)])
+def test_discussion_recovery_restores_answer_or_subscription_on_paused_project(c,loaded,ongoing):
+    p=c.create('Discussion recovery','P')
+    p.update(state='paused',threads={'a-discussion':'chat'})
+    c.store.save(p)
+    c.store.execute("INSERT INTO threads(id,project,kind,active,started,turn_id) VALUES (?,?,?,1,10,?)",('chat',p['id'],'discussion','turn'))
+    calls=[]
+    class Fake:
+        def call(self,method,args=None):
+            calls.append((method,args))
+            if method=='thread/loaded/list':return {'data':['chat'] if loaded else []}
+            if method=='thread/resume':return {}
+            assert method=='thread/turns/list'
+            return {'data':[{'id':'turn','status':'inProgress' if ongoing else 'completed','completedAt':None if ongoing else 30,
+                'items':[] if ongoing else [{'id':'answer','type':'agentMessage','text':'Saved answer','completedAtMs':30000}]}]}
+    c.rpc=lambda *args:Fake()
+    c.recover();c.recover_discussions()
+    t=c.store.rows('SELECT * FROM threads WHERE id=?',('chat',))[0]
+    assert bool(t['active'])==ongoing
+    assert t['seconds']==(0 if ongoing else 20)
+    messages=c.store.rows("SELECT * FROM messages WHERE project=? AND role='assistant'",(p['id'],))
+    assert len(messages)==(0 if ongoing else 1)
+    if messages:assert messages[0]['text']=='Saved answer' and messages[0]['created']==30
+    assert any(m=='thread/resume' for m,a in calls)==loaded
+    assert c.store.get(p['id'])['state']=='paused'
