@@ -14,6 +14,7 @@ import uuid
 from protocol import RPC, RPCRejected
 from activity import build_activity
 from pdf_refs import references
+from snapshot_storage import object_file
 from ui import validate_model, session_control
 from config import APP_ROOT, ROOT, RUNTIME_UNIT, runtime_memory_file
 
@@ -40,7 +41,7 @@ def checked(base, name):
 
 
 def snapshot(workspace, dest, include=()):
-    """Copy selected documents; never recursively copy experiment trees."""
+    """Freeze selected documents, sharing immutable bytes across project snapshots."""
     workspace, dest = Path(workspace), Path(dest)
     files = []
     for p in workspace.rglob('*'):
@@ -72,7 +73,8 @@ def snapshot(workspace, dest, include=()):
                 raise ValueError('Research files changed while snapshotting; try again shortly')
             out = temporary / rel
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(data)
+            obj = object_file(workspace.parent / '.snapshot-objects', manifest[rel], data)
+            os.link(obj, out)
         (temporary / 'manifest.json').write_text(json.dumps({'candidate_sha256': ident,
             'created_at': time.time(), 'files': manifest}, indent=2))
         temporary.rename(target)

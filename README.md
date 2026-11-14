@@ -133,7 +133,13 @@ By default, **all private data lives in `data/`**, which Git ignores:
 `accounts/` holds credentials and native conversations, `projects/` holds
 research and snapshots, and `state/` holds SQLite records and private sockets.
 Back up that directory securely, preferably while paused and services stopped.
-Records are not automatically deleted; monitor disk space as snapshots grow.
+Snapshots share identical immutable file contents within each project, including
+PDF, discussion, and review copies. Live workspace files remain independent.
+Never edit frozen snapshot files or `.snapshot-objects/` in place. Existing
+installations can deduplicate saved snapshots with
+`.venv/bin/python tools/deduplicate_snapshots.py`. This verifies file hashes
+and preserves every snapshot path and manifest. Records are not automatically
+deleted; monitor disk space as research grows.
 
 Restart only the dashboard to reload application changes:
 

@@ -42,6 +42,12 @@ The templates in `prompts/` define the research standards and roles. Shared and
 helper instructions are installed when a project is created; the lead and
 discussion standing instructions are refreshed when their conversations resume.
 
+Snapshot files are read-only hardlinks to hash-addressed objects in each
+project's `.snapshot-objects/` directory. They are never linked to the mutable
+workspace. New objects are published atomically; existing-snapshot migration
+checks recorded hashes before atomically replacing files. Snapshot paths and
+manifest hashes remain stable.
+
 A complete claimed proof or counterexample is frozen using `snapshot-candidate`.
 A fresh referee reviews that candidate, occupying one helper slot. The lead
 addresses blocking findings and makes a final cleanup pass. The controller
