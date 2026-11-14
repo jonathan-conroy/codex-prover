@@ -81,5 +81,8 @@ starts with the files rather than the other account's conversation history.
 The UI is ordinary server templates, CSS, and JavaScript; no Node build is
 required. MathJax and PDF.js are bundled for local serving. Research and
 discussion runtime processes share a configurable systemd memory ceiling and
-ordinary OS CPU scheduling. This version deliberately supports one active
-research project and does not implement a separate computation queue.
+ordinary OS CPU scheduling. Multiple research projects can run at once with independent deadlines and
+helper limits. There is no application cap on concurrent projects and no
+separate computation queue. The shared memory ceiling applies to all projects
+and accounts together. Project metrics omit RAM and allowance consumption
+because those measurements are shared rather than attributable per project.

@@ -104,7 +104,9 @@ Codex workspace permissions. Use a trusted machine or a dedicated OS account.
 1. Create a draft with the exact target and any reference files. Nothing runs
    until you click **Start session**.
 2. Choose the lead model, account, helper count, and duration. Defaults are Sol
-   Max, three helpers, and five hours. One research project runs at a time.
+   Max, three helpers, and five hours. Multiple projects may run at once, with
+   no application limit on the project count. Helper limits apply per project;
+   all runtimes share the configured memory ceiling.
 3. Read the developing manuscript/PDF, ask the separate discussion agent
    questions, or queue guidance. **Send now** delivers queued guidance to a
    loaded lead without starting an idle turn.
@@ -119,9 +121,10 @@ assets. PDF compilation is a separate bounded process: errors do not block
 research, and the last successful PDF remains available. Manuscript citations
 from discussion reuse a named PDF viewer tab.
 
-The usage panel records goal tokens, helper activity, research/agent wall time,
-RAM, and observed account-allowance changes. Account changes include other
-clients using the same account; token counters are not a billing estimate.
+The project resources panel records goal tokens, helper activity, and
+research/agent wall time. Account allowance remains available in the home-page
+Accounts panel; it is not attributed to individual projects. Token counters
+are not a billing estimate.
 There is no local percentage-reserve cutoff or default token budget.
 
 ## Data and maintenance

@@ -396,10 +396,6 @@ class Controller:
             p = self.store.get(ident)
             if p.get('last_start') == request_id or p['state'] in ('running', 'finishing', 'starting'):
                 return p
-            if any(x['state'] in ('running','finishing','starting') for x in self.store.projects() if x['id'] != ident):
-                raise ValueError('One research project can run at a time')
-            if self.store.rows("SELECT id FROM threads WHERE project!=? AND kind!='discussion' AND active=1",(ident,)):
-                raise ValueError('Another project still has active work')
             if shutil.disk_usage(self.store.root).free < 512 * 1024**2:
                 raise ValueError('Less than 512 MiB free disk; free space before starting')
             account = p.get('selected_account') or self.store.settings()['account']
@@ -495,8 +491,6 @@ class Controller:
                 return
             if session_control(p,p.get('account'),time.time())['action']!='resume':
                 raise ValueError('This session has ended; start a new session')
-            if any(x['state'] in ('running','finishing','starting') for x in self.store.projects() if x['id']!=ident):
-                raise ValueError('Another research session is active')
             self.refresh_limits(p['account']);self.ensure_usage_allowed(p['account'])
             r=self.rpc(p['account'])
             r.call('thread/resume',{'threadId':p['thread'],'model':p['model'],

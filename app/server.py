@@ -21,7 +21,7 @@ from werkzeug.utils import secure_filename
 
 from core import Controller, ROOT, checked, snapshot
 from config import PORT, RUNTIME_UNIT
-from ui import MODEL_LABELS, EFFORT_LABELS, validate_model, session_control, work_time, project_totals
+from ui import MODEL_LABELS, EFFORT_LABELS, validate_model, session_control, work_time
 
 
 def rendered(text):
@@ -133,12 +133,10 @@ def make_app(controller=None):
         settings=c.store.settings()
         sessions=[dict(json.loads(row['data']),id=row['id']) for row in
                   c.store.rows('SELECT id,data FROM sessions WHERE project=?',(ident,))]
-        totals=project_totals(p,sessions,settings['limits'])
         goal_tokens=p.get('goal_tokens_by_thread',{})
         metrics={'active_helpers':sum(t['kind']=='helper' and bool(t['active']) for t in threads),
                  'average_helpers':round(max(0,helper_seconds)/elapsed,2),
                  'goal_tokens':sum(goal_tokens.values()) if goal_tokens else p.get('goal',{}).get('tokensUsed')}
-        metrics.update(totals)
         intervals=c.store.rows('SELECT thread,kind,started,ended FROM work_intervals WHERE project=?',(ident,))
         active={t['id'] for t in threads if t['active'] and t['kind']!='discussion'}
         metrics.update(work_time(intervals,active,time.time()))

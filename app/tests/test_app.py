@@ -320,10 +320,10 @@ def test_api_does_not_load_lead_history_and_shows_measured_session(c):
     app=make_app(c);client=app.test_client()
     d=client.get('/api/projects/'+p['id']).json
     assert [m['id'] for m in d['messages']]==['chat']
-    assert d['metrics']['usage_change']['value']==3
+    assert 'usage_change' not in d['metrics']
     assert d['metrics']['goal_tokens']==1234
-    assert d['metrics']['average_ram_mib']==150
-    assert d['metrics']['peak_ram_mib']==300
+    assert 'average_ram_mib' not in d['metrics']
+    assert 'peak_ram_mib' not in d['metrics']
     assert 'threads' not in d
 
 
@@ -610,3 +610,48 @@ def test_new_sessions_require_fresh_helpers_but_keep_lead(c):
         assert saved['thread']=='lead'
         saved['state']='paused';c.store.save(saved)
     assert len(set(sessions))==2 and 'old' not in sessions
+
+
+@pytest.mark.parametrize('separate_accounts',[False,True])
+def test_parallel_projects_start_pause_and_resume_independently(c,separate_accounts):
+    c.refresh_limits=lambda *args:None
+    c.sample_resources=lambda *args,**kwargs:None
+    calls=[];counter=[0]
+    class Fake:
+        def call(self,method,args=None):
+            calls.append((method,args))
+            if method=='model/list':return {'data':[{'id':'gpt-6.1-sol','supportedReasoningEfforts':[{'reasoningEffort':'max'}]}]}
+            if method=='thread/start':
+                counter[0]+=1
+                return {'thread':{'id':f'lead-{counter[0]}'}}
+            return {}
+    c.rpc=lambda *args:Fake()
+    projects=[c.create(str(i),'A mathematical problem',account='b' if separate_accounts and i%2 else 'a') for i in range(4)]
+    c.start(projects[0]['id'],'start-0')
+    first=c.store.get(projects[0]['id'])
+    c.event(first['account'],'thread/started',{'thread':{'id':'helper-first','parentThreadId':first['thread']}})
+    c.event(first['account'],'turn/started',{'threadId':'helper-first','turn':{'id':'helper-turn'}})
+    c.pause(first['id'])
+    assert c.store.get(first['id'])['state']=='finishing'
+    # A finishing project with active helpers must not block other projects.
+    for i in range(1,4):c.start(projects[i]['id'],f'start-{i}')
+    leads=[c.store.get(p['id'])['thread'] for p in projects]
+    assert len(set(leads))==4
+    second=c.store.get(projects[1]['id']);deadline=second['deadline']
+    c.pause(second['id'])
+    assert c.store.get(second['id'])['state']=='paused'
+    c.resume(second['id'],'resume-second')
+    assert c.store.get(second['id'])['deadline']==deadline
+    assert all(c.store.get(p['id'])['state']=='running' for p in projects[1:])
+    third=c.store.get(projects[2]['id'])
+    c.event(third['account'],'thread/started',{'thread':{'id':'helper-third','parentThreadId':third['thread']}})
+    assert c.store.rows("SELECT project FROM threads WHERE id='helper-third'")[0]['project']==third['id']
+    c.event(first['account'],'turn/completed',{'threadId':'helper-first','turn':{'id':'helper-turn','status':'completed'}})
+    assert c.store.get(first['id'])['state']=='paused'
+    assert all(c.store.get(p['id'])['state']=='running' for p in projects[1:])
+    client=make_app(c).test_client()
+    html=client.get('/projects/'+third['id']).data.decode()
+    assert 'meter-account' in html and 'meter-value' not in html
+    data=client.get('/api/projects/'+third['id']).json
+    assert data['metrics']['active_helpers']==0
+    assert 'usage_change' not in data['metrics'] and 'average_ram_mib' not in data['metrics']
