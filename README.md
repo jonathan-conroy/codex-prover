@@ -5,6 +5,8 @@ conjecture and reference files; a persistent lead prover works with up to three
 helpers, maintains a LaTeX manuscript, and asks a fresh referee to check a
 claimed solution. A separate discussion conversation lets you explore the
 research and send guidance without taking over the prover's conversation.
+Helpers start with fresh context in each new timed session; they can be reused
+within that session, including after a pause.
 
 This is experimental research software. Model review is not formal proof
 verification. No API key is needed for the supported ChatGPT sign-in workflow.

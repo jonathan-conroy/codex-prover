@@ -19,7 +19,10 @@ Separate Codex app-server services per account
 
 The lead owns the canonical manuscript and integrates helper reports. Helpers
 get focused assignments and separate output directories; the lead can reuse
-their conversations through follow-ups. They do not delegate further.
+their conversations through follow-ups within one timed session. Each new timed
+session adds a model-visible boundary requiring new helpers without inherited
+lead context; earlier findings remain available in saved files. Pausing and
+resuming the same session permits helper reuse. They do not delegate further.
 
 Each project workspace contains:
 

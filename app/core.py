@@ -447,6 +447,16 @@ class Controller:
                 self.store.save(p)
                 self.store.execute('INSERT OR IGNORE INTO threads(id,project,kind,model) VALUES (?,?,?,?)',
                                    (tid, ident, 'lead',p['model']))
+                # Persist a visible boundary even when the lead conversation is reused.
+                # This appends context without creating a model turn; activation below
+                # starts the ordinary research turn once all instructions are present.
+                r.call('thread/inject_items', {'threadId':tid, 'items':[
+                    {'type':'message','role':'user','content':[{'type':'input_text','text':
+                        f"New timed research session: {p['session']}. All pre-existing helper conversations "
+                        "belong to earlier sessions. For helper work in this session, spawn new agents with "
+                        "fresh context (fork_turns=\"none\", or fork_context=false); do not resume or send "
+                        "follow-ups to older helpers. Reuse useful findings through saved project files. "
+                        "Helpers created in this session may be reused across turns and pauses within it."}]}]})
                 self.deliver_guidance(p)
                 self.store.execute('INSERT INTO sessions VALUES (?,?,?)', (p['session'], ident, json.dumps({
                     'started':p['started'], 'deadline':p['deadline'], 'account':account,

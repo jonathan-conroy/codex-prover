@@ -357,6 +357,7 @@ def test_session_control_and_resume_keep_original_deadline(c):
     assert saved['deadline']==deadline and saved['session']=='session'
     assert saved['state']=='running' and saved['paused_seconds']>=10
     assert calls[-1]==('thread/goal/set',{'threadId':'lead','status':'active','origin':'user'})
+    assert all(method!='thread/inject_items' for method,args in calls)
     count=len(calls);c.resume(p['id'],'resume-once');assert len(calls)==count
 
 
@@ -577,3 +578,35 @@ def test_legacy_manuscript_zip_preserves_input_paths(c):
     response=make_app(c).test_client().get('/projects/'+p['id']+'/manuscript.zip')
     with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
         assert sorted(archive.namelist())==['manuscript/manuscript.tex','manuscript/proofs/part.tex']
+
+
+def test_new_sessions_require_fresh_helpers_but_keep_lead(c):
+    p=c.create('Session helpers','P')
+    p.update(state='paused',account='a',threads={'a':'lead'},thread='lead',session='old')
+    c.store.save(p)
+    c.refresh_limits=lambda *args:None
+    c.sample_resources=lambda *args:None
+    calls=[]
+    class Fake:
+        def call(self,method,args=None):
+            calls.append((method,args))
+            if method=='model/list':
+                return {'data':[{'id':p['model'],'supportedReasoningEfforts':[{'reasoningEffort':p['effort']}]}]}
+            if method=='thread/goal/get':return {'goal':{'status':'paused'}}
+            assert method in ('thread/resume','thread/goal/set','thread/inject_items')
+            return {}
+    c.rpc=lambda *args:Fake()
+    sessions=[]
+    for request_id in ('new-session-1','new-session-2'):
+        calls.clear()
+        c.start(p['id'],request_id)
+        saved=c.store.get(p['id']);sessions.append(saved['session'])
+        notices=[args for method,args in calls if method=='thread/inject_items']
+        assert len(notices)==1 and notices[0]['threadId']=='lead'
+        text=notices[0]['items'][0]['content'][0]['text']
+        assert saved['session'] in text and 'do not resume' in text and 'fork_turns="none"' in text
+        activated=next(i for i,(m,a) in enumerate(calls) if m=='thread/goal/set' and a['status']=='active')
+        assert next(i for i,(m,a) in enumerate(calls) if m=='thread/inject_items')<activated
+        assert saved['thread']=='lead'
+        saved['state']='paused';c.store.save(saved)
+    assert len(set(sessions))==2 and 'old' not in sessions
