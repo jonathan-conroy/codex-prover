@@ -2,7 +2,7 @@
 <div class="app" id="app" data-route="project" data-mview="overview">
 <header class="projhead wrap" id="projhead"><div class="ph-main"><div class="ph-title"><a class="backbtn" href="/" aria-label="Back to all projects" title="All projects">{{icon('back')}}</a><h1>{{p.title}}</h1></div>
 <div class="stateline"><button type="button" class="btn{% if control.action!='pause' %} primary{% endif %}" id="session-action" data-action="{{control.action}}" {% if control.disabled %}disabled{% endif %}>{{control.label}}</button><span class="st-text" id="session-text"></span><button type="button" class="btn quiet" id="end-session" hidden>End session</button></div></div>
-<div class="meter"><span class="acct" id="meter-account"></span></div></header>
+<div class="meter" title="Weekly allowance left on this project’s account, and when it resets."><span class="acct" id="meter-account"></span><span class="bar"><span class="fill" id="meter-fill"></span></span><span class="val" id="meter-value"></span><span class="note" id="meter-note"></span></div></header>
 <nav class="mtabs" role="tablist" aria-label="Project sections"><button type="button" class="tab" data-mview="overview" aria-selected="true">Overview</button><button type="button" class="tab" data-mview="messages" aria-selected="false">Messages</button><button type="button" class="tab" data-mview="manuscript" aria-selected="false">Manuscript</button><button type="button" class="tab" data-mview="settings" aria-selected="false">Settings</button></nav>
 <p id="notice" role="alert" hidden></p>
 <main class="panes wrap"><section class="pane pane-left" aria-label="Project">

@@ -7,6 +7,7 @@ let view='overview',log='questions',sending=false;
 const renderedHTML=new WeakMap();
 function humanTime(t){return t?new Date(t*1000).toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit'}):''}
 function remaining(t){const n=Math.max(0,Math.ceil((Number(t)-Date.now()/1000)/60));return Math.floor(n/60)+'h '+n%60+'m'}
+function resetRemaining(t){const hours=Math.max(0,Math.floor((Number(t)-Date.now()/1000)/3600));return Math.floor(hours/24)+'d '+hours%24+'h'}
 function duration(s){if(s==null)return 'Not recorded';s=Math.max(0,Math.floor(s));return Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m '+s%60+'s'}
 function toast(message,error=false){const old=byId('toast');if(old)old.remove();const el=document.createElement('div');el.id='toast';el.className='toast show';el.setAttribute('role','status');el.textContent=message;if(error)el.style.background='var(--warn)';document.body.append(el);setTimeout(()=>el.remove(),4500)}
 function setHTML(id,html,math=false){const el=byId(id);if(renderedHTML.get(el)===html)return false;if(math&&window.MathJax?.typesetClear)MathJax.typesetClear([el]);el.innerHTML=html;renderedHTML.set(el,html);if(math&&window.MathJax?.typesetPromise)MathJax.typesetPromise([el]).catch(()=>{});return true}
@@ -83,13 +84,16 @@ function renderMetrics(d){
   setHTML('metrics',rows.map(row=>'<div class="st"><span class="k">'+esc(row[0])+'</span><span class="v">'+esc(row[1])+'</span><span class="help">'+esc(row[2])+'</span></div>').join(''));
 }
 function renderHeader(d){
-  const p=d.project,control=d.session_control,btn=byId('session-action'),s=d.settings,account=(['running','starting','finishing'].includes(p.state)||(p.state==='paused'&&p.deadline>d.now)?p.account:p.selected_account)||p.account||s.account,a=(s.accounts||{})[account]||{};
+  const p=d.project,control=d.session_control,btn=byId('session-action'),s=d.settings,account=(['running','starting','finishing'].includes(p.state)||(p.state==='paused'&&p.deadline>d.now)?p.account:p.selected_account)||p.account||s.account,a=(s.accounts||{})[account]||{},limit=(s.limits||{})[account]||{};
   if(!btn.classList.contains('is-pending')){btn.dataset.action=control.action;btn.textContent=control.label;btn.disabled=control.disabled;btn.classList.toggle('primary',control.action!=='pause')}
   const count=d.sessions.length;
   let label=p.interrupted?'Session interrupted':p.state==='draft'?'Draft, not started':p.state==='running'||p.state==='starting'?remaining(p.deadline)+' left in session '+count:p.state==='finishing'?'Finishing current turn':p.state==='paused'&&p.deadline>d.now?'Paused with '+remaining(p.deadline)+' left in session '+count:p.ended?'Last session ended '+humanTime(p.ended):p.state;
   byId('session-text').innerHTML=(p.state==='running'?'<span class="live" aria-hidden="true"></span>':'')+esc(label);
   byId('end-session').hidden=!(p.state==='paused'&&p.deadline>d.now);
   byId('meter-account').textContent=a.label||a.email||account.toUpperCase();
+  byId('meter-value').textContent=limit.remaining==null?'—':limit.remaining+'%';
+  byId('meter-fill').style.width=limit.remaining==null?'0%':Math.max(0,Math.min(100,limit.remaining))+'%';
+  byId('meter-note').textContent=limit.resetsAt?'Resets in '+resetRemaining(limit.resetsAt):'No usage reading yet';
   const status=d.research_status||'open',words={open:'Open',in_review:'In review',resolved:'Resolved'};
   byId('verdict').className='section verdict '+(status==='resolved'?'solved':status==='in_review'?'review':'unproved');
   byId('verdict-icon').textContent=status==='resolved'?'✓':status==='in_review'?'◐':'○';
