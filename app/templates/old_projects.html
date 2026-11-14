@@ -1,0 +1,16 @@
+{% extends 'base.html' %}{% block content %}
+<div class="app" data-route="home"><section class="home old-projects" aria-label="Old projects">
+<header class="projhead wrap"><div class="ph-title"><a class="backbtn" href="/" aria-label="Back to projects">{{icon('back')}}</a><h1>Old projects</h1></div></header>
+<div class="wrap">
+{% if projects %}
+<div class="old-table-wrap"><table class="old-table">
+<thead><tr><th scope="col">Project</th><th scope="col">Output</th><th scope="col">Agent time</th></tr></thead>
+<tbody>{% for p in projects %}<tr>
+<td><span class="old-title">{{p.title}}</span><span class="old-detail">{{p.system}}</span></td>
+<td>{% if p.pdf %}<a href="{{url_for('old_project_pdf',ident=p.id)}}" target="_blank" rel="noopener">{{p.output_label}}</a>{% elif p.chat_url %}<a href="{{p.chat_url}}" target="_blank" rel="noopener noreferrer">{{p.output_label}} ↗</a>{% else %}<span class="muted">Unavailable</span>{% endif %}</td>
+<td>{% if p.agent_seconds is not none %}<span class="old-time">≈ {% if p.agent_seconds < 3600 %}{{'%.0f'|format(p.agent_seconds/60)}} min{% else %}{{'%.1f'|format(p.agent_seconds/3600)}} h{% endif %}</span>{% if p.partial %}<span class="old-detail">Partial records</span>{% endif %}<details class="old-time-note"><summary>About this estimate</summary><p>{{p.time_note}}</p></details>{% else %}<span class="muted">Not recorded</span>{% endif %}</td>
+</tr>{% endfor %}</tbody></table></div>
+<p class="old-footnote">ProofCouncil time sums recorded worker durations, including parallel workers. Auto-prompter time estimates primary responses; internal helper time is unavailable. Chat links open in ChatGPT and require access to the original account.</p>
+{% else %}<p class="pempty">No old projects have been added.</p>{% endif %}
+</div></section></div>
+{% endblock %}

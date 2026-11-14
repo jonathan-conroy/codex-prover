@@ -655,3 +655,34 @@ def test_parallel_projects_start_pause_and_resume_independently(c,separate_accou
     data=client.get('/api/projects/'+third['id']).json
     assert data['metrics']['active_helpers']==0
     assert 'usage_change' not in data['metrics'] and 'average_ram_mib' not in data['metrics']
+
+
+def test_old_projects_catalog_and_private_pdf(c):
+    base=c.store.root/'archives';base.mkdir()
+    pdf=base/'saved/answer.pdf';pdf.parent.mkdir();pdf.write_bytes(b'%PDF-1.4\narchive fixture')
+    (base/'old-projects.json').write_text(json.dumps({'projects':[
+        {'id':'paper','title':'Old <theorem>','system':'ProofCouncil','pdf':'saved/answer.pdf',
+         'output_label':'Final PDF','agent_seconds':7200,'partial':True,'time_note':'Missing one worker end.'},
+        {'id':'chat','title':'Prior project','system':'Auto-prompter','chat_url':'https://chatgpt.com/c/example',
+         'output_label':'Summary #4','agent_seconds':None},
+        {'id':'bad','title':'Bad reference','pdf':'../state/web-secret','chat_url':'javascript:alert(1)'}]}))
+    c.rpc=lambda *a,**k:pytest.fail('Archive browsing must not contact a model')
+    client=make_app(c).test_client()
+    page=client.get('/old-projects')
+    assert page.status_code==200
+    assert b'Old &lt;theorem&gt;' in page.data and b'2.0 h' in page.data
+    assert b'https://chatgpt.com/c/example' in page.data and b'Partial records' in page.data
+    assert b'javascript:' not in page.data and b'Not recorded' in page.data
+    response=client.get('/old-projects/paper/pdf')
+    assert response.status_code==200 and response.mimetype=='application/pdf'
+    assert response.data==pdf.read_bytes()
+    assert client.get('/old-projects/bad/pdf').status_code==404
+    assert client.get('/old-projects/unknown/pdf').status_code==404
+    pdf.unlink();pdf.symlink_to(c.store.root/'state/web-secret')
+    assert client.get('/old-projects/paper/pdf').status_code==404
+
+
+def test_old_projects_without_imported_catalog(c):
+    client=make_app(c).test_client()
+    assert b'No old projects have been added.' in client.get('/old-projects').data
+    assert b'href="/old-projects"' in client.get('/').data

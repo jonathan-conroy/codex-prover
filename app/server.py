@@ -11,7 +11,7 @@ import threading
 import time
 import tempfile
 import zipfile
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import bleach
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_file, session
@@ -101,6 +101,36 @@ def make_app(controller=None):
         if p['state']=='needs review' or c.store.rows("SELECT id FROM threads WHERE project=? AND role='math_referee' AND active=1",(p['id'],)):
             return 'in_review'
         return 'open'
+
+    def old_project_rows():
+        path=c.store.root/'archives/old-projects.json'
+        if not path.exists():
+            return []
+        rows=json.loads(path.read_text()).get('projects',[])
+        for row in rows:
+            row.setdefault('agent_seconds',None)
+            if row.get('chat_url'):
+                parsed=urlsplit(row['chat_url'])
+                if parsed.scheme!='https' or parsed.netloc!='chatgpt.com':
+                    row.pop('chat_url')
+        return rows
+
+    @app.get('/old-projects')
+    def old_projects():
+        return render_template('old_projects.html',projects=old_project_rows())
+
+    @app.get('/old-projects/<ident>/pdf')
+    def old_project_pdf(ident):
+        row=next((p for p in old_project_rows() if p['id']==ident),None)
+        if not row or not row.get('pdf'):
+            abort(404)
+        try:
+            path=checked(c.store.root/'archives',row['pdf'])
+        except ValueError:
+            abort(404)
+        if not path.is_file() or path.suffix.lower()!='.pdf':
+            abort(404)
+        return send_file(path,mimetype='application/pdf',download_name=path.name)
 
     @app.get('/new')
     def new_project():

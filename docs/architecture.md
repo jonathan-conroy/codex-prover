@@ -92,3 +92,14 @@ helper limits. There is no application cap on concurrent projects and no
 separate computation queue. The shared memory ceiling applies to all projects
 and accounts together. Project metrics omit RAM and allowance consumption
 because those measurements are shared rather than attributable per project.
+
+## Historical projects
+
+`/old-projects` is a static, read-only index loaded from `archives/old-projects.json`
+under the configured data directory. It does not poll or contact model services.
+The optional file contains a `projects` list with `id`, `title`, `system`,
+`output_label`, `agent_seconds` (or null), `partial`, and `time_note`. An entry
+can link to a `chat_url` on `https://chatgpt.com`, or a `pdf` path relative to
+the archives directory. Only catalog-listed PDFs inside that directory are served.
+Private catalogs and PDFs are data, not source files; they are not committed.
+Without a catalog, the page displays an empty state.

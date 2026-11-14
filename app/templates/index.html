@@ -1,7 +1,7 @@
 {% extends 'base.html' %}{% block content %}
 <div class="app" data-route="home"><section class="home" aria-label="Projects">
 <header class="projhead wrap"><div class="ph-main"><div class="ph-title"><h1>Codex Prover</h1></div>
-<div class="stateline"><a class="btn primary" href="/new">{{icon('plus')}} New project</a></div></div>
+<div class="stateline"><a class="btn primary" href="/new">{{icon('plus')}} New project</a><a class="btn quiet" href="/old-projects">Old projects</a></div></div>
 <div class="acct-wrap"><button type="button" class="btn quiet acct-btn" id="account-toggle" aria-expanded="false" aria-controls="account-panel">{{icon('accounts')}} Accounts<span class="chev"></span></button>
 <div class="acct-pop" id="account-panel" role="dialog" aria-label="Accounts" hidden>
 {% for key,info in settings.get('accounts',{}).items() %}{% set limit=settings.get('limits',{}).get(key,{}) %}

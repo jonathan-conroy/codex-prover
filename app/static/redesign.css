@@ -483,3 +483,21 @@ select:disabled,input:disabled{opacity:.6;cursor:not-allowed;background:var(--ti
 .backbtn{font-size:30px;font-weight:300;text-decoration:none;line-height:1}
 .pflag.open{color:var(--slate)}.pflag.in_review{color:var(--amber)}.pflag.resolved{color:var(--accent)}
 @media(max-width:999px){#pdf-frame{height:70vh;min-height:420px}}
+
+/* Historical project index: static records, no polling. */
+.old-projects .projhead{padding-top:24px;padding-bottom:20px}
+.old-table-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:12px;background:var(--surface)}
+.old-table{width:100%;border-collapse:collapse;text-align:left}
+.old-table th{font-size:12px;font-weight:650;color:var(--muted);background:var(--tint-2)}
+.old-table th,.old-table td{padding:14px 18px;vertical-align:top}
+.old-table tbody tr+tr{border-top:1px solid var(--line)}
+.old-table td:first-child{width:48%}
+.old-table td:nth-child(2){width:22%}
+.old-title{font-weight:600}
+.old-detail{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.old-time{white-space:nowrap;font-variant-numeric:tabular-nums}
+.old-time-note{font-size:12px;color:var(--muted);max-width:32em;margin-top:4px}
+.old-time-note summary{cursor:pointer}
+.old-time-note p{margin-top:6px}
+.old-footnote{color:var(--muted);font-size:12px;max-width:85ch;padding:16px 0 24px}
+@media(max-width:560px){.old-table th,.old-table td{padding:12px 10px}.old-table{font-size:13px}.old-table td:first-child{width:42%}}
