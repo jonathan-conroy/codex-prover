@@ -150,8 +150,14 @@ def make_app(controller=None):
     @app.get('/projects/<ident>')
     def project(ident):
         p=c.store.get(ident)
+        w=c.workspace(p)
+        prompt_path=w/'problem.md'
+        initial_prompt=prompt_path.read_text(errors='replace') if prompt_path.is_file() and not prompt_path.is_symlink() else ''
+        attachments=w/'attachments'
+        initial_documents=sorted(f.name for f in attachments.iterdir() if f.is_file() and not f.is_symlink()) if attachments.is_dir() and not attachments.is_symlink() else []
         return render_template('project.html',p=p,settings=c.store.settings(),
-            control=session_control(p,p.get('account'),time.time()))
+            control=session_control(p,p.get('account'),time.time()),
+            initial_prompt=initial_prompt,initial_documents=initial_documents)
 
     @app.get('/api/projects/<ident>')
     def status(ident):
