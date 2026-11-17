@@ -126,7 +126,36 @@ def make_app(controller=None):
     def queue_edit():
         b=request.get_json() or {}
         with c.lock:
-            if b.get('action')=='config':
+            if b.get('action')=='save':
+                entries=b.get('entries',[])
+                expected=b.get('expected',[])
+                if not isinstance(entries,list) or not isinstance(expected,list):raise ValueError('Invalid queue')
+                hours=float(b['config']['hours'])
+                if not .01<=hours<=168:raise ValueError('Invalid duration')
+                seen=set()
+                for entry in entries:
+                    ident=entry['project'];c.store.get(ident)
+                    if ident in seen:raise ValueError('Duplicate queue project')
+                    seen.add(ident);validate_model(entry['model'],'max')
+                    if not 0<=int(entry['remaining'])<=1000:raise ValueError('Invalid session count')
+                with c.store.db() as db:
+                    db.execute('BEGIN IMMEDIATE')
+                    current=[dict(r) for r in db.execute('SELECT * FROM queue_entries')]
+                    fields=('project','priority','model','remaining','next_round','enabled')
+                    signature=lambda items:sorted(tuple(e[k] for k in fields) for e in items)
+                    if signature(current)!=signature(expected):
+                        raise ValueError('The queue changed while you were editing. Reload before saving.')
+                    old={e['project']:e for e in current}
+                    frontier=min((e['next_round'] for e in current if e['remaining']>0),default=0)
+                    db.execute('DELETE FROM queue_entries')
+                    for priority,entry in enumerate(entries):
+                        previous=old.get(entry['project'],{})
+                        db.execute('INSERT INTO queue_entries VALUES (?,?,?,?,?,?)',
+                            (entry['project'],priority,entry['model'],int(entry['remaining']),previous.get('next_round',frontier),previous.get('enabled',1)))
+                    config=json.loads(db.execute('SELECT data FROM scheduler_config WHERE id=1').fetchone()['data'])
+                    config.update(hours=hours,enabled=bool(b['config'].get('enabled')),activation=bool(b['config'].get('activation')))
+                    db.execute('UPDATE scheduler_config SET data=? WHERE id=1',(json.dumps(config),))
+            elif b.get('action')=='config':
                 hours=float(b.get('hours',5))
                 if not .01<=hours<=168:raise ValueError('Invalid duration')
                 c.scheduler.configure(enabled=bool(b.get('enabled')),activation=bool(b.get('activation')),hours=hours)

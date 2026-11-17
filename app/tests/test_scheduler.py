@@ -99,3 +99,22 @@ def test_quota_completion_settles_and_keeps_context_count(c):
     c.event('a','turn/started',{'threadId':'lead','turn':{'id':'t'}})
     c.event('a','turn/completed',{'threadId':'lead','turn':{'id':'t','status':'failed','error':{'codexErrorInfo':'usageLimitExceeded'}}})
     saved=c.store.get(p['id']);assert saved['state']=='paused' and saved['lead_context_sessions']==2
+
+def test_single_save_reorders_and_preserves_rounds_and_history(c):
+    from server import make_app
+    p=c.create('First','P');q=c.create('Second','Q')
+    c.store.execute('INSERT INTO queue_entries VALUES (?,0,?,3,2,0)',(p['id'],'gpt-6.1-sol'))
+    baseline=c.scheduler.entries()
+    client=make_app(c).test_client();client.get('/queue')
+    with client.session_transaction() as session:token=session['csrf']
+    body={'action':'save','expected':baseline,'entries':[{'project':q['id'],'model':'gpt-6-astra','remaining':2},{'project':p['id'],'model':'gpt-6.1-sol','remaining':4}],'config':{'enabled':True,'activation':False,'hours':5}}
+    assert client.post('/api/queue',json=body).status_code==403
+    assert client.post('/api/queue',json=body,headers={'X-CSRF-Token':token}).status_code==200
+    rows=c.store.rows('SELECT * FROM queue_entries ORDER BY priority')
+    assert [r['project'] for r in rows]==[q['id'],p['id']]
+    assert rows[1]['next_round']==2 and rows[1]['enabled']==0
+    # A stale page must not undo a session's decrement or a manual pause.
+    config=c.scheduler.config()
+    assert client.post('/api/queue',json=body,headers={'X-CSRF-Token':token}).status_code==400
+    assert c.scheduler.config()==config
+    assert c.store.rows('SELECT * FROM queue_entries ORDER BY priority')==rows
