@@ -103,3 +103,22 @@ can link to a `chat_url` on `https://chatgpt.com`, or a `pdf` path relative to
 the archives directory. Only catalog-listed PDFs inside that directory are served.
 Private catalogs and PDFs are data, not source files; they are not committed.
 Without a catalog, the page displays an empty state.
+
+Timed sessions can renew the lead conversation every N sessions (default two),
+or once on request. Fresh leads orient using saved files and delivered human
+guidance; historical conversations and statistics remain available. Pauses within
+a session retain the lead and helpers. Interrupted sessions count once research
+has begun. Explicit native thread settings apply model changes before activation.
+
+The Session queue page provides one shared queue across signed-in accounts.
+Entries dispatch in priority order in rounds, with finite remaining session
+counts; counted runs remain in history after removal. Account forecasts use
+persisted allowance observations, normalized model-rate estimates and concurrent
+work. The scheduler normally plans two projects per account and may add more if
+drain is slow and memory permits. Manual pauses hold queue entries. Starts close
+to reset pause further turns at the reset boundary; current work finishes.
+
+Reset-clock activation uses a separate tiny inference and a durable read-only
+check one hour later. Queue pause and activation enablement are separate controls.
+The scheduler configuration stores per-account allowance multipliers; configure
+these for the installation rather than assuming all accounts have equal quotas.

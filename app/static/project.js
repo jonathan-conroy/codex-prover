@@ -63,13 +63,13 @@ function renderGuidance(d){
 function syncSettings(d){
   const p=d.project,s=d.settings,active=['running','starting','finishing'].includes(p.state),paused=p.state==='paused'&&p.deadline>d.now;
   byId('settings-note').textContent=active?'Pause the session to change these.':paused?'Model, effort and helpers apply when you resume; session length applies next session. End the session to switch accounts.':'Changes apply to the next session.';
-  for(const id of ['account','model','effort','hours','helpers'])byId(id).disabled=active||(id==='account'&&paused);
+  for(const id of ['account','model','effort','hours','helpers','lead_refresh_every','fresh_lead_next'])byId(id).disabled=active||(id==='account'&&paused);
   byId('save-settings').disabled=active;
   const account=p.selected_account||p.account||s.account;
   const opts=Object.entries(s.accounts||{}).map(([key,a])=>'<option value="'+esc(key)+'">'+esc(a.label||a.email||key.toUpperCase())+'</option>').join('');
   if(byId('account').dataset.options!==opts){byId('account').innerHTML=opts;byId('account').dataset.options=opts}
   if(!settingsReady||!byId('v-settings').contains(document.activeElement)){
-    byId('account').value=account;byId('model').value=p.model;byId('effort').value=p.effort;byId('hours').value=p.hours;byId('helpers').value=p.helpers;
+    byId('account').value=account;byId('model').value=p.model;byId('effort').value=p.effort;byId('hours').value=p.hours;byId('helpers').value=p.helpers;byId('lead_refresh_every').value=p.lead_refresh_every??2;byId('fresh_lead_next').checked=!!p.fresh_lead_next;
   }
   settingsReady=true;
 }
@@ -134,7 +134,7 @@ document.querySelectorAll('.mtabs [data-mview]').forEach(b=>b.addEventListener('
 document.querySelectorAll('[data-log]').forEach(b=>b.addEventListener('click',()=>setLog(b.dataset.log)));
 byId('session-action').addEventListener('click',e=>act(e.currentTarget.dataset.action,{},e.currentTarget));
 byId('end-session').addEventListener('click',e=>act('end_session',{},e.currentTarget));
-byId('save-settings').addEventListener('click',e=>act('settings',Object.fromEntries(['account','model','effort','hours','helpers'].map(k=>[k,byId(k).value])),e.currentTarget));
+byId('save-settings').addEventListener('click',e=>act('settings',{...Object.fromEntries(['account','model','effort','hours','helpers','lead_refresh_every'].map(k=>[k,byId(k).value])),fresh_lead_next:byId('fresh_lead_next').checked},e.currentTarget));
 byId('metrics-help').addEventListener('click',()=>{byId('metrics').classList.toggle('show-help');byId('metrics-help').textContent=byId('metrics').classList.contains('show-help')?'Hide explanations':'What these measure'});
 byId('ask-form').addEventListener('submit',async e=>{e.preventDefault();if(sending)return;sending=true;const text=byId('question').value,files=Array.from(byId('ask-files').files);const ok=await act('discussion',{text},byId('ask'),files);if(ok){byId('question').value='';growInput(byId('question'));byId('ask-files').value='';chips('ask')}sending=false});
 byId('guide-form').addEventListener('submit',async e=>{e.preventDefault();const text=byId('guidance').value,files=Array.from(byId('guide-files').files);const ok=await act('guidance',{text},byId('guide-send'),files);if(ok){byId('guidance').value='';growInput(byId('guidance'));byId('guide-files').value='';chips('guide');toast('Guidance queued')}});

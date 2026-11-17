@@ -115,6 +115,34 @@ def make_app(controller=None):
                     row.pop('chat_url')
         return rows
 
+    @app.get('/queue')
+    def queue_page():
+        return render_template('queue.html',data=c.scheduler.view(),projects=c.store.projects(),settings=c.store.settings())
+
+    @app.get('/api/queue')
+    def queue_status():return jsonify(c.scheduler.view())
+
+    @app.post('/api/queue')
+    def queue_edit():
+        b=request.get_json() or {}
+        with c.lock:
+            if b.get('action')=='config':
+                hours=float(b.get('hours',5))
+                if not .01<=hours<=168:raise ValueError('Invalid duration')
+                c.scheduler.configure(enabled=bool(b.get('enabled')),activation=bool(b.get('activation')),hours=hours)
+            else:
+                ident=b['project'];c.store.get(ident)
+                if b.get('action')=='remove':c.store.execute('DELETE FROM queue_entries WHERE project=?',(ident,))
+                else:
+                    model=b.get('model','gpt-6.1-sol');validate_model(model,'max')
+                    remaining=int(b.get('remaining',1));priority=int(b.get('priority',0))
+                    if not 0<=remaining<=1000:raise ValueError('Invalid session count')
+                    old=c.store.rows('SELECT next_round FROM queue_entries WHERE project=?',(ident,))
+                    frontier=min((e['next_round'] for e in c.scheduler.entries() if e['remaining']>0),default=0)
+                    c.store.execute('INSERT OR REPLACE INTO queue_entries VALUES (?,?,?,?,?,?)',
+                        (ident,priority,model,remaining,old[0]['next_round'] if old else frontier,int(bool(b.get('enabled',True)))))
+        return jsonify(ok=True)
+
     @app.get('/old-projects')
     def old_projects():
         return render_template('old_projects.html',projects=old_project_rows())
@@ -323,6 +351,9 @@ def make_app(controller=None):
                 previous=p.get('selected_account') or p.get('account') or c.store.settings()['account']
                 if selected!=previous:
                     p.setdefault('account_switches',[]).append({'at':time.time(),'from':previous,'to':selected})
+                interval=int(body.get('lead_refresh_every',p.get('lead_refresh_every',2)))
+                if not 0<=interval<=100:raise ValueError('Invalid context interval')
+                p.update(lead_refresh_every=interval,fresh_lead_next=bool(body.get('fresh_lead_next',p.get('fresh_lead_next',False))))
                 p.update(hours=hours,helpers=helpers,model=body['model'],effort=body['effort'],selected_account=selected)
                 c.store.save(p)
         elif action=='hide':

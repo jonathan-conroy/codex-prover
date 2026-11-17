@@ -1,0 +1,9 @@
+{% extends 'base.html' %}{% block content %}
+<div class="app"><section class="home"><header class="projhead wrap"><div><h1>Session queue</h1><a href="/">← Projects</a></div></header><main class="wrap queue-page">
+<p class="muted">Both accounts draw from this queue in rounds. Sessions run for up to the chosen duration, stopping future turns at the account reset.</p>
+<form id="queue-config" class="row"><label><input type="checkbox" name="enabled" {% if data.config.enabled %}checked{% endif %}> Allow new sessions</label><label><input type="checkbox" name="activation" {% if data.config.activation %}checked{% endif %}> Activate weekly reset clock</label><label>Session hours <input type="number" name="hours" min="0.01" max="168" step="0.01" value="{{data.config.hours}}"></label><button class="btn sm">Save</button></form>
+<div id="accounts" class="section"></div>
+<h2 class="section">Queue</h2><div id="entries"></div>
+<form id="add-entry" class="row"><select name="project">{% for p in projects %}<option value="{{p.id}}">{{p.title}}</option>{% endfor %}</select><select name="model"><option value="gpt-6.1-sol">Sol Max</option><option value="gpt-6-astra">Astra Max</option></select><label>Max sessions left <input name="remaining" type="number" min="0" max="1000" value="1"></label><label>Priority (lower first) <input name="priority" type="number" value="0"></label><button class="btn primary">Add / update</button></form>
+<h2 class="section">Queue history</h2><div id="history"></div><details class="section"><summary>Recent session outcomes</summary><div id="runs"></div></details><p id="queue-notice" role="status"></p>
+</main></section></div><script>const accountLabels={{settings.accounts|tojson}};</script><script src="/static/queue.js"></script>{% endblock %}

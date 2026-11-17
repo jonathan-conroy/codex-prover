@@ -1,0 +1,101 @@
+import json
+import shutil
+import sys
+import time
+from pathlib import Path
+import pytest
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from core import Controller,Store
+
+@pytest.fixture
+def c(tmp_path):
+    shutil.copytree(Path(__file__).resolve().parents[2]/'prompts',tmp_path/'prompts')
+    store=Store(tmp_path)
+    store.save_settings({'account':'a','accounts':{'a':{'label':'Test A'},'b':{'label':'Test B'}},'limits':{}})
+    return Controller(store,connect=False)
+
+class Native:
+    def __init__(self):self.n=0;self.calls=[];self.settings={}
+    def call(self,m,a=None):
+        self.calls.append((m,a))
+        if m=='model/list':return {'data':[{'id':model,'supportedReasoningEfforts':[{'reasoningEffort':'max'}]} for model in ['gpt-6.1-sol','gpt-6-astra']]}
+        if m=='thread/start':self.n+=1;return {'thread':{'id':f'lead{self.n}'}}
+        if m=='thread/settings/update':self.settings[a['threadId']]=a
+        if m=='thread/resume' and a['threadId'] in self.settings:
+            x=self.settings[a['threadId']];return {'model':x['model'],'reasoningEffort':x['effort'],'collaborationMode':x['collaborationMode']}
+        return {}
+
+def test_context_renewal_and_count_once(c):
+    r=Native();c.rpc=lambda *args:r;c.refresh_limits=lambda *a:None
+    p=c.create('Test','Problem');ids=[]
+    for n in range(3):
+        c.start(p['id'],str(n));p=c.store.get(p['id']);ids.append(p['thread'])
+        c.count_session(p);c.count_session(c.store.get(p['id']))
+        p=c.store.get(p['id']);assert p['lead_context_sessions']==(1 if n!=1 else 2)
+        p['state']='paused';c.store.save(p)
+    assert ids[0]==ids[1] and ids[2]!=ids[1]
+    assert (c.workspace(p)/'HUMAN_GUIDANCE.md').exists()
+
+def test_queue_count_atomic_and_history_retained(c):
+    p=c.create('Q','P');p.update(queue_run_id='run',session='s')
+    c.store.execute('INSERT INTO queue_entries VALUES (?,0,?,2,0,1)',(p['id'],'gpt-6.1-sol'))
+    c.store.execute("INSERT INTO queue_runs(id,project,account,state,created) VALUES (?,?,?,'reserved',?)",('run',p['id'],'a',time.time()))
+    c.scheduler.count_run(p);c.scheduler.count_run(p)
+    e=c.scheduler.entries()[0];assert e['remaining']==1 and e['next_round']==1
+    c.store.execute('DELETE FROM queue_entries');assert c.scheduler.view()['history'][0]['sessions_run']==1
+
+def test_forecast_ratio_and_external_usage(c):
+    now=time.time();s=c.store.settings();s['limits']={a:{'remaining':20,'resetsAt':now+4*3600,'observed':now,'fresh':True} for a in ['a','b']};c.store.save_settings(s)
+    c.scheduler.configure(multipliers={'a':2,'b':1})
+    for i in range(3):
+        p=c.create(str(i),'P');c.store.execute('INSERT INTO queue_entries VALUES (?,?,?,1,0,1)',(p['id'],i,'gpt-6-astra'))
+    assert c.scheduler.forecast('a',now)['due']
+    assert not c.scheduler.forecast('b',now)['due']
+    for at,remaining in [(now-3600,50),(now,20)]:c.store.execute('INSERT INTO allowance_observations VALUES (?,?,?,?,0)',('a',at,remaining,now+14400))
+    assert not c.scheduler.forecast('a',now)['due']
+
+def test_model_update_before_activation(c):
+    r=Native();c.rpc=lambda *a:r;c.refresh_limits=lambda *a:None
+    p=c.create('M','P',model='gpt-6-astra');c.start(p['id'],'one')
+    methods=[x[0] for x in r.calls]
+    assert methods.index('thread/settings/update')<methods.index('thread/goal/set')
+    session=json.loads(c.store.rows('SELECT data FROM sessions')[0]['data']);assert session['confirmed_model']=='gpt-6-astra'
+
+def test_old_goal_cannot_finish_new_session(c):
+    p=c.create('Old','P');p.update(thread='new',state='running');c.store.save(p)
+    c.store.execute("INSERT INTO threads(id,project,kind) VALUES ('old',?,'lead')",(p['id'],))
+    c.event('a','thread/goal/updated',{'threadId':'old','goal':{'status':'complete'}})
+    assert c.store.get(p['id'])['state']=='running'
+
+def test_activation_check_survives_restart(c):
+    now=time.time();d={'state':'check_due','reset':now-3601,'completed':now-3601,'verify_due_at':now-1}
+    s=c.store.settings();s['limits']['a']={'fresh':True,'observed':now,'remaining':100,'resetsAt':now-3601+604800};c.store.save_settings(s)
+    c.scheduler.configure(activation=True);c.scheduler.save_activation('a',d)
+    other=Controller(Store(c.store.root),connect=False);other.scheduler.activation('a',now)
+    assert json.loads(c.store.rows('SELECT data FROM activation_checks')[0]['data'])['state']=='verified'
+
+def test_rounds_across_accounts_and_quota_failure_count(c):
+    now=time.time();s=c.store.settings();s['limits']={a:{'remaining':90,'resetsAt':now+3600,'observed':now,'fresh':True} for a in ['a','b']};c.store.save_settings(s)
+    c.scheduler.memory_room=lambda:True
+    c.scheduler.activation=lambda *a:None
+    c.scheduler.reconcile=lambda:None
+    projects=[c.create(str(i),'P') for i in range(3)]
+    for i,p in enumerate(projects):c.store.execute('INSERT INTO queue_entries VALUES (?,?,?,2,0,1)',(p['id'],i,'gpt-6.1-sol'))
+    admitted=[]
+    def start(pid,rid,queue_run_id=None):
+        p=c.store.get(pid);p.update(state='running',account='a' if not admitted else 'b',session=rid,queue_run_id=rid)
+        c.store.save(p);c.scheduler.count_run(p);admitted.append(pid)
+    c.start=start;c.scheduler.tick()
+    assert admitted==[p['id'] for p in projects[:2]]
+    assert c.scheduler.entries()[0]['project']==projects[2]['id']
+    assert sum(r['sessions_run'] for r in c.scheduler.view()['history'])==2
+
+def test_quota_completion_settles_and_keeps_context_count(c):
+    p=c.create('Quota','P');p.update(thread='lead',account='a',state='running',session='s',pending_context_session='s',lead_context_sessions=1)
+    c.store.save(p);c.store.execute("INSERT INTO threads(id,project,kind) VALUES ('lead',?,'lead')",(p['id'],))
+    class R:
+        def call(self,*a):return {}
+    c.rpc=lambda *a:R()
+    c.event('a','turn/started',{'threadId':'lead','turn':{'id':'t'}})
+    c.event('a','turn/completed',{'threadId':'lead','turn':{'id':'t','status':'failed','error':{'codexErrorInfo':'usageLimitExceeded'}}})
+    saved=c.store.get(p['id']);assert saved['state']=='paused' and saved['lead_context_sessions']==2

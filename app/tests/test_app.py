@@ -593,7 +593,7 @@ def test_new_sessions_require_fresh_helpers_but_keep_lead(c):
             if method=='model/list':
                 return {'data':[{'id':p['model'],'supportedReasoningEfforts':[{'reasoningEffort':p['effort']}]}]}
             if method=='thread/goal/get':return {'goal':{'status':'paused'}}
-            assert method in ('thread/resume','thread/goal/set','thread/inject_items')
+            assert method in ('thread/resume','thread/goal/set','thread/inject_items','thread/settings/update')
             return {}
     c.rpc=lambda *args:Fake()
     sessions=[]

@@ -193,6 +193,8 @@ class Controller:
         self.preview_lock = threading.Lock()
         self.last_probe = 0
         self.login_attempts = {}
+        from scheduler import Scheduler
+        self.scheduler = Scheduler(self)
         if connect:
             threading.Thread(target=self.loop, daemon=True).start()
 
@@ -380,7 +382,8 @@ class Controller:
 
     def refresh_limits(self, account):
         result = self.rpc(account).call('account/rateLimits/read')
-        limits = result.get('rateLimits', {})
+        buckets=result.get('rateLimitsByLimitId') or {}
+        limits = buckets.get('codex') or result.get('rateLimits', {})
         windows = [limits[k] for k in ('primary', 'secondary') if limits.get(k)]
         weekly = [w for w in windows if w.get('windowDurationMins', 0) >= 10000]
         remaining = 100 - weekly[0]['usedPercent'] if weekly else None
@@ -390,7 +393,8 @@ class Controller:
         s['limits'][account] = {'remaining': remaining if remaining is not None else prior.get('remaining'),
             'observed': time.time(), 'ordinaryUsageAllowed': result.get('ordinaryUsageAllowed'),
             'fresh': remaining is not None,
-            'resetsAt': weekly[0].get('resetsAt') if weekly else prior.get('resetsAt')}
+            'resetsAt': weekly[0].get('resetsAt') if weekly else prior.get('resetsAt'),
+            'windowDurationMins':weekly[0].get('windowDurationMins') if weekly else prior.get('windowDurationMins',10080)}
         self.store.save_settings(s)
         # Cache identity metadata alongside the ordinary allowance probe, not in page requests.
         try:
@@ -403,6 +407,7 @@ class Controller:
                 self.store.save_settings(s)
         except Exception:
             logging.exception('Account identity unavailable; retaining cached label')
+        self.scheduler.observe(account,s['limits'][account])
         return s['limits'][account]
 
     def sample_resources(self,p,now=None,memory=None):
@@ -433,13 +438,16 @@ class Controller:
         data.update(ended=p.get('ended',time.time()),allowance_end=observation)
         self.store.execute('UPDATE sessions SET data=? WHERE id=?',(json.dumps(data),p['session']))
 
-    def start(self, ident, request_id):
+    def start(self, ident, request_id, queue_run_id=None):
         with self.lock:
             p = self.store.get(ident)
             if p.get('last_start') == request_id or p['state'] in ('running', 'finishing', 'starting'):
                 return p
             if shutil.disk_usage(self.store.root).free < 512 * 1024**2:
                 raise ValueError('Less than 512 MiB free disk; free space before starting')
+            if self.store.rows("SELECT id FROM threads WHERE project=? AND kind!='discussion' AND active=1",(ident,)):
+                raise ValueError("Wait for existing research workers to finish")
+            p['queue_run_id']=queue_run_id
             account = p.get('selected_account') or self.store.settings()['account']
             self.refresh_limits(account)
             self.ensure_usage_allowed(account)
@@ -452,8 +460,11 @@ class Controller:
                 p.setdefault('ram_history',{})[p['session']]=dict(p['ram'])
             if p.get('thread') and p.get('goal',{}).get('tokensUsed') is not None:
                 p.setdefault('goal_tokens_by_thread',{})[p['thread']]=p['goal']['tokensUsed']
+            p.setdefault('lead_context_account',p.get('account',account))
             p.update(state='starting', account=account, deadline=time.time() + p['hours'] * 3600,
                      started=time.time(), last_start=request_id, reason='', session=uuid.uuid4().hex)
+            if p.get('queue_run_id'):
+                p['deadline']=min(p['deadline'],self.store.settings()['limits'][account]['resetsAt'])
             p.pop('ended',None)
             p.pop('interrupted',None)
             p['paused_seconds']=0
@@ -464,6 +475,12 @@ class Controller:
             self.sample_resources(p)
             try:
                 tid = p['threads'].get(account)
+                count=p.get('lead_context_sessions')
+                if count is None:
+                    count=min(2,len(self.store.rows('SELECT id FROM sessions WHERE project=?',(ident,))))
+                fresh=(p.get('fresh_lead_next',False) or (p.get('lead_refresh_every',2)>0 and count>=p.get('lead_refresh_every',2)) or p.get('lead_context_account',account)!=account)
+                if fresh:tid=None
+                fresh=not bool(tid)
                 config = {'agents.enabled': True, 'agents.max_concurrent_threads_per_session': max(1,p['helpers']),
                           'agents.default_subagent_model':'gpt-6.1-sol', 'agents.default_subagent_reasoning_effort':'max',
                           'model_reasoning_effort':p['effort'], 'skills.bundled.enabled':False,
@@ -481,7 +498,17 @@ class Controller:
                 else:
                     tid = r.call('thread/start', params)['thread']['id']
                     p['threads'][account] = tid
-                p.update(thread=tid, state='running')
+                p.update(thread=tid, state='running',lead_context_account=account,lead_context_sessions=0 if fresh else count)
+                p['pending_context_session']=p['session']
+                if fresh:
+                    guidance=self.store.rows("SELECT * FROM guidance WHERE project=? AND state='delivered' ORDER BY created",(ident,))
+                    for g in guidance:
+                        files=self.store.rows('SELECT paths FROM message_files WHERE id=?',(g['id'],))
+                        if files:g['text']+='\nAttachments: '+', '.join(json.loads(files[0]['paths']))
+                    (self.workspace(p)/'HUMAN_GUIDANCE.md').write_text('Delivered human guidance. Lasting instructions persist unless revoked; turn-specific requests are historical.\n\n'+'\n\n'.join(str(g['created'])+'\n'+g['text'] for g in guidance))
+                    report='session-reviews/'+p['session']+'.md'
+                    text=self.prompt('05-')+'\nSave your short assessment to '+report+'. Read HUMAN_GUIDANCE.md for prior instructions.'
+                    r.call('thread/inject_items',{'threadId':tid,'items':[{'type':'message','role':'user','content':[{'type':'input_text','text':text}]}]})
                 self.store.save(p)
                 self.store.execute('INSERT OR IGNORE INTO threads(id,project,kind,model) VALUES (?,?,?,?)',
                                    (tid, ident, 'lead',p['model']))
@@ -495,9 +522,12 @@ class Controller:
                         "fresh context (fork_turns=\"none\", or fork_context=false); do not resume or send "
                         "follow-ups to older helpers. Reuse useful findings through saved project files. "
                         "Helpers created in this session may be reused across turns and pauses within it."}]}]})
+                self.apply_lead_settings(r,tid,p)
                 self.deliver_guidance(p)
                 self.store.execute('INSERT INTO sessions VALUES (?,?,?)', (p['session'], ident, json.dumps({
                     'started':p['started'], 'deadline':p['deadline'], 'account':account,
+                    'lead_thread_id':tid,'fresh_context':fresh,'model':p['model'],'effort':p['effort'],
+                    'confirmed_model':p['model'],'queue_run_id':p.get('queue_run_id'),
                     'usage_baselines':{t['id']:json.loads(t['usage']) for t in self.store.rows('SELECT * FROM threads WHERE project=?',(ident,)) if t['usage']},
                     'allowance_start':self.store.settings()['limits'].get(account)})))
                 args = {'threadId':tid, 'status':'active', 'origin':'user'}
@@ -511,9 +541,25 @@ class Controller:
                 raise
             return p
 
+    def apply_lead_settings(self,r,tid,p):
+        mode={'mode':'default','settings':{'model':p['model'],'reasoning_effort':p['effort']}}
+        r.call('thread/settings/update',{'threadId':tid,'model':p['model'],'effort':p['effort'],'collaborationMode':mode})
+        effective=r.call('thread/resume',{'threadId':tid,'excludeTurns':True})
+        if effective.get('model',p['model'])!=p['model'] or effective.get('reasoningEffort',p['effort'])!=p['effort'] or (effective.get('collaborationMode') or mode)['settings']['model']!=p['model']:
+            raise ValueError('Native lead model does not match requested model')
+
+    def count_session(self,p):
+        if p.get('pending_context_session')==p.get('session'):
+            p['lead_context_sessions']=p.get('lead_context_sessions',0)+1
+            p['fresh_lead_next']=False
+            p.pop('pending_context_session',None)
+            self.store.save(p)
+        self.scheduler.count_run(p)
+
     def pause(self, ident, reason='Paused by user'):
         with self.lock:
             p = self.store.get(ident)
+            if reason=='Paused by user':self.scheduler.hold(ident)
             if p['state'] not in ('running','starting','finishing'):
                 return
             if p['state']=='finishing' and not p.get('guidance_hold'):
@@ -538,6 +584,7 @@ class Controller:
             r.call('thread/resume',{'threadId':p['thread'],'model':p['model'],
                 'config':{'model_reasoning_effort':p['effort'],'agents.enabled':bool(p['helpers']),
                           'agents.max_concurrent_threads_per_session':max(1,p['helpers'])}})
+            self.apply_lead_settings(r,p['thread'],p)
             self.deliver_guidance(p)
             now=time.time()
             if now>=p['deadline']:
@@ -792,6 +839,7 @@ class Controller:
             t = rows[0]
             p = self.store.get(t['project'])
             if method == 'turn/started':
+                if t['kind']=='lead' and tid==p.get('thread'):self.count_session(p)
                 self.store.record_work(tid,p['id'],t['kind'],params['turn'])
                 if not t['active']:
                     self.store.execute('UPDATE threads SET active=1,started=?,turns=turns+1,turn_id=? WHERE id=?',
@@ -803,15 +851,22 @@ class Controller:
                 self.store.record_work(tid,p['id'],t['kind'],params['turn'])
                 duration = max(0,time.time()-(t['started'] or time.time())) if t['active'] else 0
                 self.store.execute('UPDATE threads SET active=0,seconds=seconds+? WHERE id=?',(duration,tid))
-                if params['turn'].get('error') and t['kind']=='lead':
-                    p.update(state='error',reason=str(params['turn']['error']))
+                if params['turn'].get('error') and t['kind']=='lead' and tid==p.get('thread'):
+                    quota='usageLimitExceeded' in str(params['turn']['error'])
+                    p.update(state='finishing' if quota else 'error',reason='Account usage exhausted' if quota else str(params['turn']['error']),guidance_hold=False)
+                    if quota:
+                        self.store.save(p)
+                        try:self.rpc(p['account']).call('thread/goal/set',{'threadId':tid,'status':'paused','origin':'automatic'})
+                        except Exception:logging.exception('Quota pause will reconcile from native state')
                     self.store.save(p)
                 self.settle(p['id'])
             elif method == 'thread/tokenUsage/updated':
+                if t['kind']=='lead' and tid==p.get('thread'):
+                    p['last_inference_at']=time.time();self.store.save(p)
                 previous=json.loads(t['usage']) if t['usage'] else {}
                 if params['tokenUsage']['total']['totalTokens']>=previous.get('total',{}).get('totalTokens',0):
                     self.store.execute('UPDATE threads SET usage=? WHERE id=?',(json.dumps(params['tokenUsage']),tid))
-            elif method == 'thread/goal/updated' and t['kind']=='lead':
+            elif method == 'thread/goal/updated' and t['kind']=='lead' and tid==p.get('thread'):
                 goal = params.get('goal') or {}
                 status = goal.get('status')
                 if status=='paused' and p['state']=='running':
@@ -830,7 +885,7 @@ class Controller:
                         self.sample_resources(p,now=p['ended'])
                     self.record_session_end(p)
                 elif status in ('blocked','usageLimited','budgetLimited'):
-                    p.update(state='blocked',reason=f'Native goal: {status}')
+                    p.update(state='finishing' if status=='usageLimited' else 'blocked',reason='Account usage exhausted' if status=='usageLimited' else f'Native goal: {status}',guidance_hold=False)
                 elif status=='paused' and p['state']=='running':
                     p.update(state='finishing',reason='Native goal paused; explicit resume required')
                 self.store.save(p)
@@ -942,6 +997,7 @@ class Controller:
                         except Exception:
                             logging.exception('Allowance probe failed; preserving last known reading')
                     self.last_probe=time.time()
+                self.scheduler.tick()
                 threading.Thread(target=self.previews,daemon=True).start()
             except Exception:
                 logging.exception('Controller iteration failed')
