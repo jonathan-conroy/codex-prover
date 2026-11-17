@@ -76,7 +76,10 @@ class Scheduler:
         recent=self.store.rows('SELECT created FROM queue_runs WHERE account=? ORDER BY created DESC LIMIT 1',(a,))
         ready=not recent or now-recent[0]['created']>900
         demand=sum(e['remaining']*min(self.config()['hours'],t)*RATES[e['model']]/self.multiplier(a) for e in eligible)
-        return dict(account=a,demand=round(demand,2),predicted_remainder=round(max(0,(r or 0)-projected-demand),2),remaining=r,hours_left=round(t,2),rate=round(rate+outside,2),measured=measured,reset=reset,active=len(active),due=due or (bool(active) and shortfall and ready),eligible=eligible,stale=now-o.get('observed',0)>600 or not o.get('fresh'),allowed=o.get('ordinaryUsageAllowed') is not False)
+        # Display the same two-project forecast used for admission; no new scheduling rule.
+        forecast_rate=rate+outside+add
+        estimated_start=(max(now,reset-(r/forecast_rate)*3600) if reset and r is not None and forecast_rate>0 and eligible else None)
+        return dict(estimated_start=estimated_start,account=a,demand=round(demand,2),predicted_remainder=round(max(0,(r or 0)-projected-demand),2),remaining=r,hours_left=round(t,2),rate=round(rate+outside,2),measured=measured,reset=reset,active=len(active),due=due or (bool(active) and shortfall and ready),eligible=eligible,stale=now-o.get('observed',0)>600 or not o.get('fresh'),allowed=o.get('ordinaryUsageAllowed') is not False)
     def view(self):
         now=time.time();titles={p['id']:p['title'] for p in self.store.projects()}
         return dict(config=self.config(),entries=[dict(e,title=titles.get(e['project'],e['project'])) for e in self.entries()],history=[dict(r,title=titles.get(r['project'],r['project'])) for r in self.store.rows('SELECT project,COUNT(*) AS sessions_run,MAX(created) AS last FROM queue_runs WHERE counted=1 GROUP BY project')],runs=self.store.rows('SELECT * FROM queue_runs ORDER BY created DESC LIMIT 50'),accounts=[dict(self.forecast(a,now),activation=json.loads(rows[0]['data']) if (rows:=self.store.rows('SELECT data FROM activation_checks WHERE account=?',(a,))) else {}) for a in self.store.settings()['accounts']])
