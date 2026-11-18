@@ -88,7 +88,7 @@ function renderHeader(d){
   if(!btn.classList.contains('is-pending')){btn.dataset.action=control.action;btn.textContent=control.label;btn.disabled=control.disabled;btn.classList.toggle('primary',control.action!=='pause')}
   const count=d.sessions.length;
   let label=p.interrupted?'Session interrupted':p.state==='draft'?'Draft, not started':p.state==='running'||p.state==='starting'?remaining(p.deadline)+' left in session '+count:p.state==='finishing'?'Finishing current turn':p.state==='paused'&&p.deadline>d.now?'Paused with '+remaining(p.deadline)+' left in session '+count:p.ended?'Last session ended '+humanTime(p.ended):p.state;
-  byId('session-text').innerHTML=(p.state==='running'?'<span class="live" aria-hidden="true"></span>':'')+esc(label);
+  byId('session-text').innerHTML=(['running','finishing'].includes(p.state)?'<span class="live" aria-hidden="true"></span>':'')+esc(label);
   byId('end-session').hidden=!(p.state==='paused'&&p.deadline>d.now);
   byId('meter-account').textContent=a.label||a.email||account.toUpperCase();
   byId('meter-value').textContent=limit.remaining==null?'—':limit.remaining+'%';
