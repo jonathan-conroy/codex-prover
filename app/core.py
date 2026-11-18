@@ -887,9 +887,9 @@ class Controller:
             elif method == 'thread/goal/updated' and t['kind']=='lead' and tid==p.get('thread'):
                 goal = params.get('goal') or {}
                 status = goal.get('status')
-                if status=='paused' and p['state']=='running':
+                if status=='complete' or (status=='paused' and p['state']=='running'):
                     current=self.rpc(p['account']).call('thread/goal/get',{'threadId':tid}).get('goal')
-                    if current and current.get('status')!='paused':
+                    if current and current.get('status')!=status:
                         p['goal']=current
                         self.store.save(p)
                         return

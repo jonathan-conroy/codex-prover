@@ -130,3 +130,18 @@ def test_model_migration_preserves_historical_records(c):
     assert c.scheduler.entries()[0]['model']=='gpt-6.2-sol'
     assert 'gpt-6.2-sol' in role.read_text()
     assert c.store.rows("SELECT data FROM sessions WHERE id='old'")[0]['data']==historical
+
+def test_delayed_completion_cannot_close_reactivated_session(c):
+    p=c.create('Reactivated','P');p.update(state='running',account='a',thread='lead',session='new')
+    c.store.save(p);c.store.execute("INSERT INTO threads(id,project,kind) VALUES ('lead',?,'lead')",(p['id'],))
+    c.store.execute('INSERT INTO sessions VALUES (?,?,?)',('new',p['id'],json.dumps({'started':100})))
+    class Native:
+        def call(self,method,args):
+            assert method=='thread/goal/get'
+            return {'goal':{'status':'active','tokensUsed':123}}
+    c.rpc=lambda *args:Native()
+    c.event('a','thread/goal/updated',{'threadId':'lead','goal':{'status':'complete','tokensUsed':100}})
+    saved=c.store.get(p['id'])
+    assert saved['state']=='running' and 'ended' not in saved
+    assert saved['goal']['status']=='active'
+    assert 'ended' not in json.loads(c.store.rows("SELECT data FROM sessions WHERE id='new'")[0]['data'])
