@@ -18,7 +18,7 @@ class Native:
     def __init__(self):self.n=0;self.calls=[];self.settings={}
     def call(self,m,a=None):
         self.calls.append((m,a))
-        if m=='model/list':return {'data':[{'id':model,'supportedReasoningEfforts':[{'reasoningEffort':'max'}]} for model in ['gpt-6.1-sol','gpt-6-astra']]}
+        if m=='model/list':return {'data':[{'id':model,'supportedReasoningEfforts':[{'reasoningEffort':'max'}]} for model in ['gpt-6.2-sol','gpt-6.2-astra']]}
         if m=='thread/start':self.n+=1;return {'thread':{'id':f'lead{self.n}'}}
         if m=='thread/settings/update':self.settings[a['threadId']]=a
         if m=='thread/resume' and a['threadId'] in self.settings:
@@ -38,7 +38,7 @@ def test_context_renewal_and_count_once(c):
 
 def test_queue_count_atomic_and_history_retained(c):
     p=c.create('Q','P');p.update(queue_run_id='run',session='s')
-    c.store.execute('INSERT INTO queue_entries VALUES (?,0,?,2,0,1)',(p['id'],'gpt-6.1-sol'))
+    c.store.execute('INSERT INTO queue_entries VALUES (?,0,?,2,0,1)',(p['id'],'gpt-6.2-sol'))
     c.store.execute("INSERT INTO queue_runs(id,project,account,state,created) VALUES (?,?,?,'reserved',?)",('run',p['id'],'a',time.time()))
     c.scheduler.count_run(p);c.scheduler.count_run(p)
     e=c.scheduler.entries()[0];assert e['remaining']==1 and e['next_round']==1
@@ -48,7 +48,7 @@ def test_forecast_ratio_and_external_usage(c):
     now=time.time();s=c.store.settings();s['limits']={a:{'remaining':20,'resetsAt':now+4*3600,'observed':now,'fresh':True} for a in ['a','b']};c.store.save_settings(s)
     c.scheduler.configure(multipliers={'a':2,'b':1})
     for i in range(3):
-        p=c.create(str(i),'P');c.store.execute('INSERT INTO queue_entries VALUES (?,?,?,1,0,1)',(p['id'],i,'gpt-6-astra'))
+        p=c.create(str(i),'P');c.store.execute('INSERT INTO queue_entries VALUES (?,?,?,1,0,1)',(p['id'],i,'gpt-6.2-astra'))
     assert c.scheduler.forecast('a',now)['due']
     assert not c.scheduler.forecast('b',now)['due']
     for at,remaining in [(now-3600,50),(now,20)]:c.store.execute('INSERT INTO allowance_observations VALUES (?,?,?,?,0)',('a',at,remaining,now+14400))
@@ -56,10 +56,10 @@ def test_forecast_ratio_and_external_usage(c):
 
 def test_model_update_before_activation(c):
     r=Native();c.rpc=lambda *a:r;c.refresh_limits=lambda *a:None
-    p=c.create('M','P',model='gpt-6-astra');c.start(p['id'],'one')
+    p=c.create('M','P',model='gpt-6.2-astra');c.start(p['id'],'one')
     methods=[x[0] for x in r.calls]
     assert methods.index('thread/settings/update')<methods.index('thread/goal/set')
-    session=json.loads(c.store.rows('SELECT data FROM sessions')[0]['data']);assert session['confirmed_model']=='gpt-6-astra'
+    session=json.loads(c.store.rows('SELECT data FROM sessions')[0]['data']);assert session['confirmed_model']=='gpt-6.2-astra'
 
 def test_old_goal_cannot_finish_new_session(c):
     p=c.create('Old','P');p.update(thread='new',state='running');c.store.save(p)
@@ -80,7 +80,7 @@ def test_rounds_across_accounts_and_quota_failure_count(c):
     c.scheduler.activation=lambda *a:None
     c.scheduler.reconcile=lambda:None
     projects=[c.create(str(i),'P') for i in range(3)]
-    for i,p in enumerate(projects):c.store.execute('INSERT INTO queue_entries VALUES (?,?,?,2,0,1)',(p['id'],i,'gpt-6.1-sol'))
+    for i,p in enumerate(projects):c.store.execute('INSERT INTO queue_entries VALUES (?,?,?,2,0,1)',(p['id'],i,'gpt-6.2-sol'))
     admitted=[]
     def start(pid,rid,queue_run_id=None):
         p=c.store.get(pid);p.update(state='running',account='a' if not admitted else 'b',session=rid,queue_run_id=rid)
@@ -103,11 +103,11 @@ def test_quota_completion_settles_and_keeps_context_count(c):
 def test_single_save_reorders_and_preserves_rounds_and_history(c):
     from server import make_app
     p=c.create('First','P');q=c.create('Second','Q')
-    c.store.execute('INSERT INTO queue_entries VALUES (?,0,?,3,2,0)',(p['id'],'gpt-6.1-sol'))
+    c.store.execute('INSERT INTO queue_entries VALUES (?,0,?,3,2,0)',(p['id'],'gpt-6.2-sol'))
     baseline=c.scheduler.entries()
     client=make_app(c).test_client();client.get('/queue')
     with client.session_transaction() as session:token=session['csrf']
-    body={'action':'save','expected':baseline,'entries':[{'project':q['id'],'model':'gpt-6-astra','remaining':2},{'project':p['id'],'model':'gpt-6.1-sol','remaining':4}],'config':{'enabled':True,'activation':False,'hours':5}}
+    body={'action':'save','expected':baseline,'entries':[{'project':q['id'],'model':'gpt-6.2-astra','remaining':2},{'project':p['id'],'model':'gpt-6.2-sol','remaining':4}],'config':{'enabled':True,'activation':False,'hours':5}}
     assert client.post('/api/queue',json=body).status_code==403
     assert client.post('/api/queue',json=body,headers={'X-CSRF-Token':token}).status_code==200
     rows=c.store.rows('SELECT * FROM queue_entries ORDER BY priority')
@@ -118,3 +118,15 @@ def test_single_save_reorders_and_preserves_rounds_and_history(c):
     assert client.post('/api/queue',json=body,headers={'X-CSRF-Token':token}).status_code==400
     assert c.scheduler.config()==config
     assert c.store.rows('SELECT * FROM queue_entries ORDER BY priority')==rows
+
+def test_model_migration_preserves_historical_records(c):
+    p=c.create('Migration','P');p['model']='gpt-6-astra';c.store.save(p)
+    c.store.execute('INSERT INTO queue_entries VALUES (?,0,?,2,0,1)',(p['id'],'gpt-6.1-sol'))
+    historical=json.dumps({'model':'gpt-6-astra','confirmed_model':'gpt-6-astra'})
+    c.store.execute('INSERT INTO sessions VALUES (?,?,?)',('old',p['id'],historical))
+    role=c.workspace(p)/'.codex/agents/math_helper.toml';role.write_text('model = "gpt-6.1-sol"\n')
+    c.store.upgrade_model_defaults();c.store.upgrade_model_defaults()
+    assert c.store.get(p['id'])['model']=='gpt-6.2-astra'
+    assert c.scheduler.entries()[0]['model']=='gpt-6.2-sol'
+    assert 'gpt-6.2-sol' in role.read_text()
+    assert c.store.rows("SELECT data FROM sessions WHERE id='old'")[0]['data']==historical

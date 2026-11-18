@@ -1,5 +1,5 @@
 """Dashboard choices and measurement presentation; no model calls."""
-MODEL_LABELS = {'gpt-6.1-sol': 'Sol', 'gpt-6-astra': 'Astra'}
+MODEL_LABELS = {'gpt-6.2-sol': 'Sol 6.2', 'gpt-6.2-astra': 'Astra 6.2'}
 EFFORT_LABELS = {'low': 'Low', 'medium': 'Medium', 'high': 'High',
                  'xhigh': 'Extra high', 'max': 'Max', 'ultra': 'Ultra'}
 

@@ -122,6 +122,24 @@ class Store:
             current.pop('reserve')
             self.save_settings(current)
 
+        self.upgrade_model_defaults()
+
+    def upgrade_model_defaults(self):
+        aliases={'gpt-6.1-sol':'gpt-6.2-sol','gpt-6-astra':'gpt-6.2-astra'}
+        for p in self.projects():
+            if p.get('model') in aliases:
+                p['model']=aliases[p['model']]
+                self.save(p)
+            roles=self.root/'projects'/p['id']/'workspace/.codex/agents'
+            for name in ('math_helper','math_referee'):
+                path=roles/(name+'.toml')
+                if path.is_file() and not path.is_symlink():
+                    old=path.read_text();new=old.replace('gpt-6.1-sol','gpt-6.2-sol').replace('GPT-6.1 Sol','GPT-6.2 Sol')
+                    if new!=old:path.write_text(new)
+        with self.db() as db:
+            if db.execute("SELECT 1 FROM sqlite_master WHERE name='queue_entries'").fetchone():
+                for old,new in aliases.items():db.execute('UPDATE queue_entries SET model=? WHERE model=?',(new,old))
+
     @contextmanager
     def db(self):
         db = sqlite3.connect(self.path, timeout=10)
@@ -339,7 +357,7 @@ class Controller:
                         (turn.get('startedAt') or ended,turn['id'],t['id']))
             self.settle(p['id'])
 
-    def create(self, title, problem, model='gpt-6.1-sol', effort='max', hours=5, helpers=3, account=None):
+    def create(self, title, problem, model='gpt-6.2-sol', effort='max', hours=5, helpers=3, account=None):
         validate_model(model,effort)
         hours = float(hours)
         if not 0.01 <= hours <= 168 or not 0 <= int(helpers) <= 3:
@@ -361,7 +379,7 @@ class Controller:
         roles.mkdir(parents=True)
         for name, stem, desc in [('math_helper','04-','Investigate one focused mathematical task and save a report for the lead.'),
                                  ('math_referee','07-','Independently check a frozen candidate proof or counterexample for mathematical correctness.')]:
-            (roles / f'{name}.toml').write_text(f'name = {json.dumps(name)}\ndescription = {json.dumps(desc)}\nmodel = "gpt-6.1-sol"\nmodel_reasoning_effort = "max"\ndeveloper_instructions = {json.dumps(self.prompt(stem))}\n')
+            (roles / f'{name}.toml').write_text(f'name = {json.dumps(name)}\ndescription = {json.dumps(desc)}\nmodel = "gpt-6.2-sol"\nmodel_reasoning_effort = "max"\ndeveloper_instructions = {json.dumps(self.prompt(stem))}\n')
         (w / 'snapshot-candidate').write_text(SNAPSHOT_UTILITY)
         (w / 'snapshot-candidate').chmod(0o700)
         p = {'id': ident, 'title': title or 'Untitled research', 'state': 'draft',
@@ -482,7 +500,7 @@ class Controller:
                 if fresh:tid=None
                 fresh=not bool(tid)
                 config = {'agents.enabled': True, 'agents.max_concurrent_threads_per_session': max(1,p['helpers']),
-                          'agents.default_subagent_model':'gpt-6.1-sol', 'agents.default_subagent_reasoning_effort':'max',
+                          'agents.default_subagent_model':'gpt-6.2-sol', 'agents.default_subagent_reasoning_effort':'max',
                           'model_reasoning_effort':p['effort'], 'skills.bundled.enabled':False,
                           'skills.include_instructions':False, 'features.apps':False, 'features.plugins':False,
                           'features.memories':False}
@@ -720,7 +738,7 @@ class Controller:
             key = account + '-discussion'
             tid = p['threads'].get(key)
             existing_thread = bool(tid)
-            params = {'cwd':str(work), 'sandbox':'workspace-write','approvalPolicy':'never','model':'gpt-6.1-sol',
+            params = {'cwd':str(work), 'sandbox':'workspace-write','approvalPolicy':'never','model':'gpt-6.2-sol',
                       'developerInstructions':self.prompt('10-'), 'config':{'agents.enabled':False,
                       'features.goals':False, 'features.apps':False,'features.plugins':False,
                       'features.shell_tool':True,
@@ -754,7 +772,7 @@ class Controller:
                         'These open the existing manuscript viewer. Do not offer manuscript downloads unless explicitly asked. '
                         'The dashboard converts file links into downloads.\n\n' + text)
             self.store.execute('INSERT OR IGNORE INTO threads(id,project,kind,model) VALUES (?,?,?,?)',
-                               (tid,ident,'discussion','gpt-6.1-sol'))
+                               (tid,ident,'discussion','gpt-6.2-sol'))
             p.setdefault('discussion_views',{})[tid]=str(snap)
             # Persist submission before calling; an uncertain response is never auto-retried.
             self.store.execute('INSERT INTO messages VALUES (?,?,?,?,?,?)',
@@ -762,7 +780,7 @@ class Controller:
             self.store.execute('INSERT OR REPLACE INTO message_files VALUES (?,?)',(request_id,json.dumps(list(files))))
             self.store.save(p)
             result = r.call('turn/start',{'threadId':tid,'input':[{'type':'text','text':text}],
-                          'effort':'xhigh','clientUserMessageId':request_id,'cwd':str(work)})
+                          'model':'gpt-6.2-sol','effort':'xhigh','collaborationMode':{'mode':'default','settings':{'model':'gpt-6.2-sol','reasoning_effort':'xhigh'}},'clientUserMessageId':request_id,'cwd':str(work)})
             p['snapshots'][key] = snap.name
             p.setdefault('discussion_file_policy_versions',{})[tid] = DISCUSSION_FILE_POLICY_VERSION
             self.store.save(p)

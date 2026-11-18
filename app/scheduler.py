@@ -4,7 +4,8 @@ import time
 import uuid
 from pathlib import Path
 
-RATES={'gpt-6.1-sol':1.5747,'gpt-6-astra':3.8300}
+# Initial 6.2 forecasts inherit prior-generation measurements until calibrated.
+RATES={'gpt-6.2-sol':1.5747,'gpt-6.2-astra':3.8300}
 BUSY=('running','starting','finishing')
 
 class Scheduler:
@@ -36,7 +37,7 @@ class Scheduler:
                 db.execute('UPDATE queue_entries SET remaining=MAX(0,remaining-1),next_round=next_round+1 WHERE project=?',(p['id'],))
     def observe(self,a,o):
         if not o.get('fresh') or o.get('remaining') is None:return
-        workload=sum(RATES.get(p['model'],RATES['gpt-6.1-sol'])/self.multiplier(a) for p in self.store.projects() if p.get('account')==a and p['state'] in BUSY)
+        workload=sum(RATES.get(p['model'],RATES['gpt-6.2-sol'])/self.multiplier(a) for p in self.store.projects() if p.get('account')==a and p['state'] in BUSY)
         self.store.execute('INSERT INTO allowance_observations VALUES (?,?,?,?,?)',(a,o['observed'],o['remaining'],o.get('resetsAt'),workload))
     def memory_room(self):
         try:
@@ -144,9 +145,9 @@ class Scheduler:
                 d.update(state='check_due',completed=ordinary,verify_due_at=ordinary+3600,after=o,skipped='Ordinary inference already activated this window');self.save_activation(a,d);return
             r=self.c.rpc(a);work=self.store.root/'state/activation';work.mkdir(exist_ok=True)
             # Persist the thread before submitting a single inference.
-            t=r.call('thread/start',{'model':'gpt-6.1-sol','cwd':str(work),'approvalPolicy':'never','sandbox':'read-only','config':{'agents.enabled':False,'features.goals':False,'features.shell_tool':False,'model_reasoning_effort':'low','features.apps':False,'features.plugins':False,'skills.bundled.enabled':False,'skills.include_instructions':False}})['thread']['id']
+            t=r.call('thread/start',{'model':'gpt-6.2-sol','cwd':str(work),'approvalPolicy':'never','sandbox':'read-only','config':{'agents.enabled':False,'features.goals':False,'features.shell_tool':False,'model_reasoning_effort':'low','features.apps':False,'features.plugins':False,'skills.bundled.enabled':False,'skills.include_instructions':False}})['thread']['id']
             d.update(state='submitting',thread=t,submitted=now);self.save_activation(a,d)
-            try:r.call('turn/start',{'threadId':t,'model':'gpt-6.1-sol','effort':'low','input':[{'type':'text','text':'Reply with exactly OK. Do not use tools.'}]})
+            try:r.call('turn/start',{'threadId':t,'model':'gpt-6.2-sol','effort':'low','input':[{'type':'text','text':'Reply with exactly OK. Do not use tools.'}]})
             except Exception as e:d['error']=str(e)
             d['state']='pending';self.save_activation(a,d)
         elif d['state'] in ('pending','submitting'):

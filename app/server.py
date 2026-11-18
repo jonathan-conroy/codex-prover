@@ -163,7 +163,7 @@ def make_app(controller=None):
                 ident=b['project'];c.store.get(ident)
                 if b.get('action')=='remove':c.store.execute('DELETE FROM queue_entries WHERE project=?',(ident,))
                 else:
-                    model=b.get('model','gpt-6.1-sol');validate_model(model,'max')
+                    model=b.get('model','gpt-6.2-sol');validate_model(model,'max')
                     remaining=int(b.get('remaining',1));priority=int(b.get('priority',0))
                     if not 0<=remaining<=1000:raise ValueError('Invalid session count')
                     old=c.store.rows('SELECT next_round FROM queue_entries WHERE project=?',(ident,))
@@ -196,7 +196,7 @@ def make_app(controller=None):
     @app.post('/projects')
     def create():
         p=c.create(request.form.get('title'),request.form.get('problem',''),
-            request.form.get('model','gpt-6.1-sol'),request.form.get('effort','max'),
+            request.form.get('model','gpt-6.2-sol'),request.form.get('effort','max'),
             request.form.get('hours',5),request.form.get('helpers',3),request.form.get('account'))
         for f in request.files.getlist('attachments'):
             name=secure_filename(f.filename or '')

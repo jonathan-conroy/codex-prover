@@ -486,7 +486,7 @@ def test_discussion_uses_sol_extra_high_on_new_and_resumed_threads(c):
     c.discuss(p['id'],'Second question','second-request')
     for method,args in calls:
         if method in ('thread/start','thread/resume'):
-            assert args['model']=='gpt-6.1-sol'
+            assert args['model']=='gpt-6.2-sol'
             assert args['config']['model_reasoning_effort']=='xhigh'
             assert args['config']['features.shell_tool'] is True
             assert args['sandbox']=='workspace-write'
@@ -620,7 +620,7 @@ def test_parallel_projects_start_pause_and_resume_independently(c,separate_accou
     class Fake:
         def call(self,method,args=None):
             calls.append((method,args))
-            if method=='model/list':return {'data':[{'id':'gpt-6.1-sol','supportedReasoningEfforts':[{'reasoningEffort':'max'}]}]}
+            if method=='model/list':return {'data':[{'id':'gpt-6.2-sol','supportedReasoningEfforts':[{'reasoningEffort':'max'}]}]}
             if method=='thread/start':
                 counter[0]+=1
                 return {'thread':{'id':f'lead-{counter[0]}'}}
