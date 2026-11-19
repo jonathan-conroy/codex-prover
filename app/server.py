@@ -213,6 +213,7 @@ def make_app(controller=None):
         attachments=w/'attachments'
         initial_documents=sorted(f.name for f in attachments.iterdir() if f.is_file() and not f.is_symlink()) if attachments.is_dir() and not attachments.is_symlink() else []
         return render_template('project.html',p=p,settings=c.store.settings(),
+            lead_refresh_checked=c.lead_refresh_checked(p),
             control=session_control(p,p.get('account'),time.time()),
             initial_prompt=initial_prompt,initial_documents=initial_documents)
 
@@ -298,6 +299,7 @@ def make_app(controller=None):
         preview_info={'available':preview_path.exists(),'modified':preview_path.stat().st_mtime if preview_path.exists() else None,
             'title':title_match.group(1).strip() if title_match else 'Manuscript'}
         return jsonify(project=p,discussion_busy=any(t['kind']=='discussion' and t['active'] for t in threads),
+            lead_refresh_checked=c.lead_refresh_checked(p),
             session_control=session_control(p,p.get('account'),time.time()),
             messages=messages,metrics=metrics,status_html=status_html,
             guidance=guidance,
@@ -382,7 +384,13 @@ def make_app(controller=None):
                     p.setdefault('account_switches',[]).append({'at':time.time(),'from':previous,'to':selected})
                 interval=int(body.get('lead_refresh_every',p.get('lead_refresh_every',2)))
                 if not 0<=interval<=100:raise ValueError('Invalid context interval')
-                p.update(lead_refresh_every=interval,fresh_lead_next=bool(body.get('fresh_lead_next',p.get('fresh_lead_next',False))))
+                p['lead_refresh_every'] = interval
+                if 'fresh_lead_next' in body:
+                    p['fresh_lead_next'] = bool(body['fresh_lead_next'])
+                    p.pop('skip_lead_refresh_next', None)
+                    # An explicit uncheck postpones a due refresh by one session.
+                    if not p['fresh_lead_next'] and c.lead_refresh_checked(p):
+                        p['skip_lead_refresh_next'] = True
                 p.update(hours=hours,helpers=helpers,model=body['model'],effort=body['effort'],selected_account=selected)
                 c.store.save(p)
         elif action=='hide':

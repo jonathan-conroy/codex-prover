@@ -456,6 +456,25 @@ class Controller:
         data.update(ended=p.get('ended',time.time()),allowance_end=observation)
         self.store.execute('UPDATE sessions SET data=? WHERE id=?',(json.dumps(data),p['session']))
 
+    def lead_context_count(self, project):
+        count = project.get('lead_context_sessions')
+        if count is not None:
+            return count
+        # Preserve the existing estimate for projects that predate lead tracking.
+        sessions = self.store.rows('SELECT count(*) AS count FROM sessions WHERE project=?',
+                                   (project['id'],))
+        return min(2, sessions[0]['count'])
+
+    def lead_refresh_checked(self, project, count=None):
+        if project.get('fresh_lead_next'):
+            return True
+        interval = project.get('lead_refresh_every', 2)
+        if not interval or project.get('skip_lead_refresh_next'):
+            return False
+        if count is None:
+            count = self.lead_context_count(project)
+        return count >= interval
+
     def start(self, ident, request_id, queue_run_id=None):
         with self.lock:
             p = self.store.get(ident)
@@ -493,10 +512,9 @@ class Controller:
             self.sample_resources(p)
             try:
                 tid = p['threads'].get(account)
-                count=p.get('lead_context_sessions')
-                if count is None:
-                    count=min(2,len(self.store.rows('SELECT id FROM sessions WHERE project=?',(ident,))))
-                fresh=(p.get('fresh_lead_next',False) or (p.get('lead_refresh_every',2)>0 and count>=p.get('lead_refresh_every',2)) or p.get('lead_context_account',account)!=account)
+                count = self.lead_context_count(p)
+                fresh = (self.lead_refresh_checked(p, count)
+                         or p.get('lead_context_account', account) != account)
                 if fresh:tid=None
                 fresh=not bool(tid)
                 config = {'agents.enabled': True, 'agents.max_concurrent_threads_per_session': max(1,p['helpers']),
@@ -567,9 +585,10 @@ class Controller:
             raise ValueError('Native lead model does not match requested model')
 
     def count_session(self,p):
-        if p.get('pending_context_session')==p.get('session'):
+        if p.get('pending_context_session') and p['pending_context_session']==p.get('session'):
             p['lead_context_sessions']=p.get('lead_context_sessions',0)+1
             p['fresh_lead_next']=False
+            p.pop('skip_lead_refresh_next', None)
             p.pop('pending_context_session',None)
             self.store.save(p)
         self.scheduler.count_run(p)

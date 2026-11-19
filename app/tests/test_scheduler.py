@@ -145,3 +145,37 @@ def test_delayed_completion_cannot_close_reactivated_session(c):
     assert saved['state']=='running' and 'ended' not in saved
     assert saved['goal']['status']=='active'
     assert 'ended' not in json.loads(c.store.rows("SELECT data FROM sessions WHERE id='new'")[0]['data'])
+
+
+def test_due_refresh_can_be_unchecked_for_one_session(c):
+    from server import make_app
+
+    native = Native()
+    c.rpc = lambda *args: native
+    c.refresh_limits = lambda *args: None
+    p = c.create('Keep the lead', 'P')
+    p.update(state='paused', account='a', thread='original', threads={'a':'original'},
+             lead_context_sessions=2)
+    c.store.save(p)
+
+    client = make_app(c).test_client()
+    url = '/projects/'+p['id']
+    assert b'id="fresh_lead_next" type="checkbox" checked' in client.get(url).data
+    with client.session_transaction() as session:
+        csrf = {'X-CSRF-Token':session['csrf']}
+    status = '/api'+url
+    assert client.get(status).json['lead_refresh_checked']
+    settings = {key:p[key] for key in ('model','effort','hours','helpers')}
+    settings['fresh_lead_next'] = False
+    assert client.post(status+'/settings', json=settings, headers=csrf).status_code == 200
+    assert not client.get(status).json['lead_refresh_checked']
+
+    assert client.post(status+'/start', json={'request_id':'skip'}, headers=csrf).status_code == 200
+    saved = c.store.get(p['id'])
+    assert saved['thread'] == 'original'
+    c.count_session(saved)
+    assert client.get(status).json['lead_refresh_checked']
+    c.pause(p['id'])
+    assert client.post(status+'/start', json={'request_id':'refresh'}, headers=csrf).status_code == 200
+    assert c.store.get(p['id'])['thread'] != 'original'
+    assert not client.get(status).json['lead_refresh_checked']

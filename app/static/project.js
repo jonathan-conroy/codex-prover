@@ -3,6 +3,7 @@ const app=document.getElementById('app');
 const byId=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 let lastData=null,loading=false,questionSignature='',guidanceSignature='',settingsReady=false;
+let freshContextEdited=false;
 let view='overview',log='questions',sending=false;
 const renderedHTML=new WeakMap();
 function humanTime(t){return t?new Date(t*1000).toLocaleString(undefined,{weekday:'short',hour:'numeric',minute:'2-digit'}):''}
@@ -69,8 +70,9 @@ function syncSettings(d){
   const opts=Object.entries(s.accounts||{}).map(([key,a])=>'<option value="'+esc(key)+'">'+esc(a.label||a.email||key.toUpperCase())+'</option>').join('');
   if(byId('account').dataset.options!==opts){byId('account').innerHTML=opts;byId('account').dataset.options=opts}
   if(!settingsReady||!byId('v-settings').contains(document.activeElement)){
-    byId('account').value=account;byId('model').value=p.model;byId('effort').value=p.effort;byId('hours').value=p.hours;byId('helpers').value=p.helpers;byId('lead_refresh_every').value=p.lead_refresh_every??2;byId('fresh_lead_next').checked=!!p.fresh_lead_next;
+    byId('account').value=account;byId('model').value=p.model;byId('effort').value=p.effort;byId('hours').value=p.hours;byId('helpers').value=p.helpers;byId('lead_refresh_every').value=p.lead_refresh_every??2;
   }
+  if(!freshContextEdited)byId('fresh_lead_next').checked=d.lead_refresh_checked;
   settingsReady=true;
 }
 function renderMetrics(d){
@@ -134,7 +136,13 @@ document.querySelectorAll('.mtabs [data-mview]').forEach(b=>b.addEventListener('
 document.querySelectorAll('[data-log]').forEach(b=>b.addEventListener('click',()=>setLog(b.dataset.log)));
 byId('session-action').addEventListener('click',e=>act(e.currentTarget.dataset.action,{},e.currentTarget));
 byId('end-session').addEventListener('click',e=>act('end_session',{},e.currentTarget));
-byId('save-settings').addEventListener('click',e=>act('settings',{...Object.fromEntries(['account','model','effort','hours','helpers','lead_refresh_every'].map(k=>[k,byId(k).value])),fresh_lead_next:byId('fresh_lead_next').checked},e.currentTarget));
+byId('fresh_lead_next').addEventListener('change',()=>{freshContextEdited=true});
+byId('save-settings').addEventListener('click',async e=>{
+  const fields=['account','model','effort','hours','helpers','lead_refresh_every'];
+  const body=Object.fromEntries(fields.map(k=>[k,byId(k).value]));
+  if(freshContextEdited)body.fresh_lead_next=byId('fresh_lead_next').checked;
+  if(await act('settings',body,e.currentTarget))freshContextEdited=false;
+});
 byId('metrics-help').addEventListener('click',()=>{byId('metrics').classList.toggle('show-help');byId('metrics-help').textContent=byId('metrics').classList.contains('show-help')?'Hide explanations':'What these measure'});
 byId('ask-form').addEventListener('submit',async e=>{e.preventDefault();if(sending)return;sending=true;const text=byId('question').value,files=Array.from(byId('ask-files').files);const ok=await act('discussion',{text},byId('ask'),files);if(ok){byId('question').value='';growInput(byId('question'));byId('ask-files').value='';chips('ask')}sending=false});
 byId('guide-form').addEventListener('submit',async e=>{e.preventDefault();const text=byId('guidance').value,files=Array.from(byId('guide-files').files);const ok=await act('guidance',{text},byId('guide-send'),files);if(ok){byId('guidance').value='';growInput(byId('guidance'));byId('guide-files').value='';chips('guide');toast('Guidance queued')}});
