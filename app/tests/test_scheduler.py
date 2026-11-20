@@ -218,3 +218,46 @@ def test_subagents_follow_selected_lead_on_start_and_resume(c):
     assert any(method == 'thread/inject_items' and 'spawn fresh helpers' in str(params)
                for method, params in native.calls)
     assert c.store.get(ident)['thread'] == project['thread']
+
+
+def test_restarting_resolved_project_shows_partial_until_resolved_again(c):
+    from server import make_app
+
+    class GoalRuntime(Native):
+        def call(self, method, args=None):
+            if method == 'thread/goal/get':
+                return {'goal':{'status':'complete'}}
+            return super().call(method, args)
+
+    native = GoalRuntime()
+    c.rpc = lambda *args: native
+    c.refresh_limits = lambda *args: None
+    project = c.create('Refine proof', 'P')
+    ident = project['id']
+    first_acceptance = {'hash':'original', 'reviewer':'first-referee'}
+    project.update(state='finished', accepted_candidate=first_acceptance)
+    (c.workspace(project)/'finalization.md').write_text('original')
+    c.store.save(project)
+    client = make_app(c).test_client()
+    assert client.get('/api/projects/'+ident).json['research_status'] == 'resolved'
+    c.start(ident, 'reopen')
+
+    saved = c.store.get(ident)
+    assert saved['state'] == 'running'
+    assert saved['previous_acceptances'] == [first_acceptance]
+    assert 'accepted_candidate' not in saved
+    assert client.get('/api/projects/'+ident).json['research_status'] == 'partial'
+    assert 'class="pflag partial"' in client.get('/').data.decode()
+    page = client.get('/projects/'+ident).data.decode()
+    assert 'id="verdict-text">Partial</span>' in page
+    assert '>◐</span>' in page
+
+    # The previous proof record cannot complete the reopened research.
+    c.event('a','thread/goal/updated',{'threadId':saved['thread'], 'goal':{'status':'complete'}})
+    assert client.get('/api/projects/'+ident).json['research_status'] == 'partial'
+    saved = c.store.get(ident)
+    saved['accepted_candidate'] = {'hash':'revised','reviewer':'new-referee'}
+    c.store.save(saved)
+    (c.workspace(project)/'finalization.md').write_text('revised')
+    c.event('a','thread/goal/updated',{'threadId':saved['thread'], 'goal':{'status':'complete'}})
+    assert client.get('/api/projects/'+ident).json['research_status'] == 'resolved'

@@ -313,7 +313,7 @@ select:disabled,input:disabled{opacity:.6;cursor:not-allowed;background:var(--ti
 .pmeta{display:contents}
 .pflag{display:inline-flex;align-items:center;gap:8px;font-size:14px}
 .pflag svg{flex:none;color:var(--slate)}
-.pflag.review svg{color:var(--amber)}
+.pflag.review svg,.pflag.partial svg{color:var(--amber)}
 .pflag.solved svg{color:var(--accent)}
 .psess{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;color:var(--muted);white-space:nowrap}
 .psess .pp{display:inline-flex;color:var(--amber)}
@@ -481,7 +481,7 @@ select:disabled,input:disabled{opacity:.6;cursor:not-allowed;background:var(--ti
 .account-settings .btn{justify-self:start}
 .account-options summary{list-style:none}.account-options summary::-webkit-details-marker{display:none}
 .backbtn{font-size:30px;font-weight:300;text-decoration:none;line-height:1}
-.pflag.open{color:var(--slate)}.pflag.in_review{color:var(--amber)}.pflag.resolved{color:var(--accent)}
+.pflag.open{color:var(--slate)}.pflag.in_review,.pflag.partial{color:var(--amber)}.pflag.resolved{color:var(--accent)}
 @media(max-width:999px){#pdf-frame{height:70vh;min-height:420px}}
 
 /* Historical project index: static records, no polling. */

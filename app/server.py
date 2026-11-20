@@ -86,21 +86,11 @@ def make_app(controller=None):
     def index():
         projects=c.store.projects()
         for p in projects:
-            p['research_status']=research_status(p)
+            p['research_status']=c.research_status(p)
             p['session_count']=len(c.store.rows('SELECT id FROM sessions WHERE project=?',(p['id'],)))
         rank={'running':0,'starting':0,'finishing':0,'paused':1,'draft':2}
         projects.sort(key=lambda p:(rank.get(p['state'],3),-p.get('created',0)))
         return render_template('index.html',projects=projects,settings=c.store.settings(),now=time.time())
-
-    def research_status(p):
-        if p.get('research_status') in ('resolved','in_review'):
-            return p['research_status']
-        if p['state']=='finished' or (p.get('accepted_candidate') and
-            (c.workspace(p)/'finalization.md').exists()):
-            return 'resolved'
-        if p['state']=='needs review' or c.store.rows("SELECT id FROM threads WHERE project=? AND role='math_referee' AND active=1",(p['id'],)):
-            return 'in_review'
-        return 'open'
 
     def old_project_rows():
         path=c.store.root/'archives/old-projects.json'
@@ -213,6 +203,7 @@ def make_app(controller=None):
         attachments=w/'attachments'
         initial_documents=sorted(f.name for f in attachments.iterdir() if f.is_file() and not f.is_symlink()) if attachments.is_dir() and not attachments.is_symlink() else []
         return render_template('project.html',p=p,settings=c.store.settings(),
+            research_status=c.research_status(p),
             lead_refresh_checked=c.lead_refresh_checked(p),
             control=session_control(p,p.get('account'),time.time()),
             initial_prompt=initial_prompt,initial_documents=initial_documents)
@@ -303,7 +294,7 @@ def make_app(controller=None):
             session_control=session_control(p,p.get('account'),time.time()),
             messages=messages,metrics=metrics,status_html=status_html,
             guidance=guidance,
-            settings=settings,now=time.time(),research_status=research_status(p),preview_info=preview_info,
+            settings=settings,now=time.time(),research_status=c.research_status(p),preview_info=preview_info,
             sessions=[{'id':s['id'],'started':s.get('started'),'ended':s.get('ended'),'deadline':s.get('deadline'),
                        'events':s.get('events',[])}
                       for s in sorted(sessions,key=lambda s:s.get('started',0))])

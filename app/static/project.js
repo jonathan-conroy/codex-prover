@@ -96,9 +96,10 @@ function renderHeader(d){
   byId('meter-value').textContent=limit.remaining==null?'—':limit.remaining+'%';
   byId('meter-fill').style.width=limit.remaining==null?'0%':Math.max(0,Math.min(100,limit.remaining))+'%';
   byId('meter-note').textContent=limit.resetsAt?'Resets in '+resetRemaining(limit.resetsAt):'No usage reading yet';
-  const status=d.research_status||'open',words={open:'Open',in_review:'In review',resolved:'Resolved'};
-  byId('verdict').className='section verdict '+(status==='resolved'?'solved':status==='in_review'?'review':'unproved');
-  byId('verdict-icon').textContent=status==='resolved'?'✓':status==='in_review'?'◐':'○';
+  const status=d.research_status||'open',words={open:'Open',in_review:'In review',partial:'Partial',resolved:'Resolved'};
+  const halfFilled=status==='in_review'||status==='partial';
+  byId('verdict').className='section verdict '+(status==='resolved'?'solved':halfFilled?'review':'unproved');
+  byId('verdict-icon').textContent=status==='resolved'?'✓':halfFilled?'◐':'○';
   byId('verdict-text').textContent=words[status]||'Open';
   byId('reason').textContent=['error','blocked'].includes(p.state)?p.reason||'':'';
 }

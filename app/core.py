@@ -490,6 +490,23 @@ class Controller:
             count = self.lead_context_count(project)
         return count >= interval
 
+    def research_status(self,p):
+        if p.get('research_status') in ('resolved','in_review','partial'):
+            return p['research_status']
+        if p['state']=='finished' or (p.get('accepted_candidate') and
+            (self.workspace(p)/'finalization.md').exists()):
+            return 'resolved'
+        if p['state']=='needs review' or self.store.rows("SELECT id FROM threads WHERE project=? AND role='math_referee' AND active=1",(p['id'],)):
+            return 'in_review'
+        return 'open'
+
+    def mark_research_partial(self, project):
+        project['research_status'] = 'partial'
+        acceptance = project.pop('accepted_candidate', None)
+        if acceptance is not None:
+            project.setdefault('previous_acceptances', []).append(acceptance)
+        self.store.save(project)
+
     def start(self, ident, request_id, queue_run_id=None):
         with self.lock:
             p = self.store.get(ident)
@@ -499,6 +516,7 @@ class Controller:
                 raise ValueError('Less than 512 MiB free disk; free space before starting')
             if self.store.rows("SELECT id FROM threads WHERE project=? AND kind!='discussion' AND active=1",(ident,)):
                 raise ValueError("Wait for existing research workers to finish")
+            reopening_resolved = self.research_status(p) == 'resolved'
             p['queue_run_id']=queue_run_id
             account = p.get('selected_account') or self.store.settings()['account']
             self.refresh_limits(account)
@@ -589,6 +607,8 @@ class Controller:
                 if not r.call('thread/goal/get', {'threadId':tid}).get('goal'):
                     args['objective'] = self.prompt('02-')
                 r.call('thread/goal/set', args)  # Native activation starts exactly one turn.
+                if reopening_resolved:
+                    self.mark_research_partial(p)
             except Exception as e:
                 p = self.store.get(ident)
                 p.update(state='error', reason=str(e))
@@ -948,6 +968,8 @@ class Controller:
                 if status == 'complete':
                     p.update(state='finished' if (self.workspace(p)/'finalization.md').exists() and p.get('accepted_candidate') else 'needs review',
                              reason='Goal completed; see finalization and referee records',ended=time.time())
+                    if p['state']=='finished':
+                        p['research_status']='resolved'
                     if p.get('ram'):
                         self.sample_resources(p,now=p['ended'])
                     self.record_session_end(p)
