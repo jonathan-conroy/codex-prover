@@ -179,3 +179,42 @@ def test_due_refresh_can_be_unchecked_for_one_session(c):
     assert client.post(status+'/start', json={'request_id':'refresh'}, headers=csrf).status_code == 200
     assert c.store.get(p['id'])['thread'] != 'original'
     assert not client.get(status).json['lead_refresh_checked']
+
+
+def test_subagents_follow_selected_lead_on_start_and_resume(c):
+    import tomllib
+
+    native = Native()
+    c.rpc = lambda *args: native
+    c.refresh_limits = lambda *args: None
+    project = c.create('Model change', 'P', model='gpt-6.2-astra')
+    ident = project['id']
+
+    def check_roles(model):
+        roles = c.workspace(project)/'.codex/agents'
+        for name in ('math_helper', 'math_referee'):
+            config = tomllib.loads((roles/(name+'.toml')).read_text())
+            assert config['model'] == model
+            assert config['model_reasoning_effort'] == 'max'
+
+    check_roles('gpt-6.2-astra')
+    # The queue can select a different lead model after project creation.
+    project['model'] = 'gpt-6.2-sol'
+    c.store.save(project)
+    c.start(ident, 'queued-model')
+    check_roles('gpt-6.2-sol')
+    start = next(params for method, params in native.calls if method == 'thread/start')
+    assert start['config']['agents.default_subagent_model'] == 'gpt-6.2-sol'
+
+    c.pause(ident)
+    project = c.store.get(ident)
+    project['model'] = 'gpt-6.2-astra'
+    c.store.save(project)
+    native.calls.clear()
+    c.resume(ident, 'changed-model')
+    check_roles('gpt-6.2-astra')
+    assert native.calls[0][0] == 'thread/resume'
+    assert native.calls[0][1]['config']['agents.default_subagent_model'] == 'gpt-6.2-astra'
+    assert any(method == 'thread/inject_items' and 'spawn fresh helpers' in str(params)
+               for method, params in native.calls)
+    assert c.store.get(ident)['thread'] == project['thread']

@@ -24,7 +24,6 @@ def runtime_command(key):
         'features.apps': False, 'features.plugins': False, 'features.memories': False,
         'features.request_permissions_tool': False, 'skills.bundled.enabled': False,
         'skills.include_instructions': False, 'agents.max_concurrent_threads_per_session': 3,
-        'agents.default_subagent_model': 'gpt-6.2-sol',
         'agents.default_subagent_reasoning_effort': 'max',
     }
     command = [codex_binary(), 'app-server', '--listen', 'unix://' + address]
