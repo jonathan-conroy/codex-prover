@@ -20,6 +20,7 @@ from config import APP_ROOT, ROOT, RUNTIME_UNIT, runtime_memory_file
 
 ACCOUNTS = {chr(code): str(ROOT / 'accounts' / chr(code)) for code in range(ord('a'), ord('z')+1)}
 DISCUSSION_FILE_POLICY_VERSION = 2
+RESEARCH_SUBAGENT_MODEL = 'gpt-6.2-sol'
 
 
 def runtime_ram_mib():
@@ -375,7 +376,7 @@ class Controller:
         (w / 'manuscript').mkdir()
         (w / 'manuscript/manuscript.tex').write_text('\\documentclass{article}\n\\usepackage{amsmath,amssymb,amsthm}\n\\usepackage[hidelinks]{hyperref}\n\\begin{document}\nResearch has not started.\n\\end{document}\n')
         (w / 'attachments').mkdir()
-        self.write_research_roles(w, model)
+        self.write_research_roles(w)
         (w / 'snapshot-candidate').write_text(SNAPSHOT_UTILITY)
         (w / 'snapshot-candidate').chmod(0o700)
         p = {'id': ident, 'title': title or 'Untitled research', 'state': 'draft',
@@ -385,7 +386,7 @@ class Controller:
         self.store.save(p)
         return p
 
-    def write_research_roles(self, workspace, model):
+    def write_research_roles(self, workspace):
         roles = checked(workspace, '.codex/agents')
         roles.mkdir(parents=True, exist_ok=True)
         definitions = (
@@ -397,7 +398,7 @@ class Controller:
             contents = (
                 f'name = {json.dumps(name)}\n'
                 f'description = {json.dumps(description)}\n'
-                f'model = {json.dumps(model)}\n'
+                f'model = {json.dumps(RESEARCH_SUBAGENT_MODEL)}\n'
                 'model_reasoning_effort = "max"\n'
                 f'developer_instructions = {json.dumps(self.prompt(stem))}\n'
             )
@@ -550,9 +551,9 @@ class Controller:
                          or p.get('lead_context_account', account) != account)
                 if fresh:tid=None
                 fresh=not bool(tid)
-                self.write_research_roles(self.workspace(p), p['model'])
+                self.write_research_roles(self.workspace(p))
                 config = {'agents.enabled': True, 'agents.max_concurrent_threads_per_session': max(1,p['helpers']),
-                          'agents.default_subagent_model':p['model'], 'agents.default_subagent_reasoning_effort':'max',
+                          'agents.default_subagent_model':RESEARCH_SUBAGENT_MODEL, 'agents.default_subagent_reasoning_effort':'max',
                           'model_reasoning_effort':p['effort'], 'skills.bundled.enabled':False,
                           'skills.include_instructions':False, 'features.apps':False, 'features.plugins':False,
                           'features.memories':False}
@@ -592,7 +593,7 @@ class Controller:
                         "fresh context (fork_turns=\"none\", or fork_context=false); do not resume or send "
                         "follow-ups to older helpers. Reuse useful findings through saved project files. "
                         "Helpers created in this session may be reused across turns and pauses within it. "
-                        f"Use {p['model']} at Max reasoning for helpers and referees. This supersedes any "
+                        f"Use {RESEARCH_SUBAGENT_MODEL} at Max reasoning for helpers and referees. This supersedes any "
                         "earlier instructions that specified a different helper model."}]}]})
                 self.apply_lead_settings(r,tid,p)
                 self.deliver_guidance(p)
@@ -600,7 +601,7 @@ class Controller:
                     'started':p['started'], 'deadline':p['deadline'], 'account':account,
                     'lead_thread_id':tid,'fresh_context':fresh,'model':p['model'],'effort':p['effort'],
                     'confirmed_model':p['model'],'queue_run_id':p.get('queue_run_id'),
-                    'subagent_model':p['model'],
+                    'subagent_model':RESEARCH_SUBAGENT_MODEL,
                     'usage_baselines':{t['id']:json.loads(t['usage']) for t in self.store.rows('SELECT * FROM threads WHERE project=?',(ident,)) if t['usage']},
                     'allowance_start':self.store.settings()['limits'].get(account)})))
                 args = {'threadId':tid, 'status':'active', 'origin':'user'}
@@ -657,17 +658,17 @@ class Controller:
                 raise ValueError('This session has ended; start a new session')
             self.refresh_limits(p['account']);self.ensure_usage_allowed(p['account'])
             r=self.rpc(p['account'])
-            self.write_research_roles(self.workspace(p), p['model'])
+            self.write_research_roles(self.workspace(p))
             r.call('thread/resume',{'threadId':p['thread'],'model':p['model'],
                 'config':{'model_reasoning_effort':p['effort'],'agents.enabled':bool(p['helpers']),
                           'agents.max_concurrent_threads_per_session':max(1,p['helpers']),
-                          'agents.default_subagent_model':p['model'],
+                          'agents.default_subagent_model':RESEARCH_SUBAGENT_MODEL,
                           'agents.default_subagent_reasoning_effort':'max'}})
             self.apply_lead_settings(r,p['thread'],p)
             rows=self.store.rows('SELECT data FROM sessions WHERE id=?',(p['session'],))
             record=json.loads(rows[0]['data']) if rows else {}
-            if record.get('subagent_model', 'gpt-6.2-sol') != p['model']:
-                notice = (f"Use {p['model']} at Max reasoning for helpers and referees. "
+            if record.get('subagent_model', RESEARCH_SUBAGENT_MODEL) != RESEARCH_SUBAGENT_MODEL:
+                notice = (f"Use {RESEARCH_SUBAGENT_MODEL} at Max reasoning for helpers and referees. "
                           "This supersedes earlier instructions about their model. For new assignments, "
                           "spawn fresh helpers rather than reusing helpers from before this model setting.")
                 r.call('thread/inject_items', {'threadId':p['thread'],'items':[
@@ -683,7 +684,7 @@ class Controller:
             p.update(state='running',reason='',last_resume=request_id)
             self.store.save(p)
             if rows:
-                record['subagent_model']=p['model']
+                record['subagent_model']=RESEARCH_SUBAGENT_MODEL
                 record.pop('ended',None);record.pop('allowance_end',None)
                 record.setdefault('events',[]).append({'kind':'resumed','at':now})
                 self.store.execute('UPDATE sessions SET data=? WHERE id=?',(json.dumps(record),p['session']))
