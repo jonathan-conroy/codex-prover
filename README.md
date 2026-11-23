@@ -24,7 +24,7 @@ verification. No API key is needed for the supported ChatGPT sign-in workflow.
   required protocol methods but cannot guarantee compatibility with every
   release. Keep a known-working binary rather than upgrading during research.
 - A ChatGPT/Codex account with access to the selected models. The current model
-  menu is Sol 6.2/Astra 6.2; helpers and the referee use Sol 6.2 at Max, and the
+  menu is Sol 6.2/Astra 6.2; research helpers default to Sol 6.2 Max and the referee uses Sol 6.2 Max. The
   discussion agent uses Sol at Extra High. These model IDs and efforts may not
   be available to every account. See `app/ui.py`, `app/core.py`, `app/runtime.py`
   and `prompts/` if adapting the model configuration.

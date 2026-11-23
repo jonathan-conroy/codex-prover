@@ -226,6 +226,57 @@ def test_subagents_use_sol_on_astra_start_and_resume(c):
     assert c.store.get(ident)['thread'] == project['thread']
 
 
+def test_batch_followups_wait_for_workers_skip_resolved_and_override_one_session(c):
+    import tomllib
+
+    native = Native()
+    c.rpc = lambda *args: native
+    c.refresh_limits = lambda *args: None
+    projects = [c.create(name, 'P', model='gpt-6.2-astra') for name in ('Open', 'Resolved')]
+    for p in projects:
+        p.update(state='running', account='a', session='old-'+p['id'])
+        c.store.save(p)
+        c.store.execute(
+            'INSERT INTO session_followups(after_session,batch,project,account,helper_model,request_id) VALUES (?,?,?,?,?,?)',
+            (p['session'], 'group', p['id'], 'a', 'gpt-6.2-astra', 'next-'+p['id']))
+    first, second = projects
+    first.update(state='paused', reason='Session deadline reached')
+    c.store.save(first)
+    c.scheduler.start_followups()
+    assert not native.calls
+    second.update(state='finished', research_status='resolved')
+    c.store.save(second)
+    c.store.execute("INSERT INTO threads(id,project,kind,active) VALUES ('last-worker',?,'helper',1)", (second['id'],))
+    c.scheduler.start_followups()
+    assert not native.calls
+    c.store.execute("UPDATE threads SET active=0 WHERE id='last-worker'")
+    c.scheduler.start_followups()
+    launched = c.store.get(first['id'])
+    assert launched['state'] == 'running'
+    assert c.store.get(second['id'])['session'] == second['session']
+    assert {r['status'] for r in c.store.rows('SELECT status FROM session_followups')} == {'started','skipped'}
+
+    def roles():
+        folder = c.workspace(first)/'.codex/agents'
+        return [tomllib.loads((folder/(r+'.toml')).read_text())['model'] for r in ('math_helper','math_referee')]
+
+    assert roles() == ['gpt-6.2-astra', 'gpt-6.2-sol']
+    start = next(params for method, params in native.calls if method == 'thread/start')
+    assert start['config']['agents.default_subagent_model'] == 'gpt-6.2-astra'
+    assert start['config']['agents.max_concurrent_threads_per_session'] == 3
+    assert any('gpt-6.2-astra for research helpers' in str(params) for method, params in native.calls if method == 'thread/inject_items')
+    # Reconcile a lost acknowledgement, then resume the successor and start a later ordinary session.
+    c.store.execute("UPDATE session_followups SET status='waiting' WHERE project=?", (first['id'],))
+    c.scheduler.start_followups()
+    assert c.store.get(first['id'])['session'] == launched['session']
+    c.pause(first['id'])
+    c.resume(first['id'],'resume-override')
+    assert roles() == ['gpt-6.2-astra','gpt-6.2-sol']
+    c.pause(first['id'])
+    c.start(first['id'],'ordinary')
+    assert roles() == ['gpt-6.2-sol','gpt-6.2-sol']
+
+
 def test_restarting_resolved_project_shows_partial_until_resolved_again(c):
     from server import make_app
 

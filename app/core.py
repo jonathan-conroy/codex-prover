@@ -386,7 +386,7 @@ class Controller:
         self.store.save(p)
         return p
 
-    def write_research_roles(self, workspace):
+    def write_research_roles(self, workspace, helper_model=RESEARCH_SUBAGENT_MODEL):
         roles = checked(workspace, '.codex/agents')
         roles.mkdir(parents=True, exist_ok=True)
         definitions = (
@@ -394,11 +394,12 @@ class Controller:
             ('math_referee', '07-', 'Independently check a frozen candidate proof or counterexample for mathematical correctness.'),
         )
         for name, stem, description in definitions:
+            model = helper_model if name == 'math_helper' else RESEARCH_SUBAGENT_MODEL
             path = checked(roles, name + '.toml')
             contents = (
                 f'name = {json.dumps(name)}\n'
                 f'description = {json.dumps(description)}\n'
-                f'model = {json.dumps(RESEARCH_SUBAGENT_MODEL)}\n'
+                f'model = {json.dumps(model)}\n'
                 'model_reasoning_effort = "max"\n'
                 f'developer_instructions = {json.dumps(self.prompt(stem))}\n'
             )
@@ -508,7 +509,7 @@ class Controller:
             project.setdefault('previous_acceptances', []).append(acceptance)
         self.store.save(project)
 
-    def start(self, ident, request_id, queue_run_id=None):
+    def start(self, ident, request_id, queue_run_id=None, *, helper_model=RESEARCH_SUBAGENT_MODEL):
         with self.lock:
             p = self.store.get(ident)
             if p.get('last_start') == request_id or p['state'] in ('running', 'finishing', 'starting'):
@@ -525,6 +526,10 @@ class Controller:
             r = self.rpc(account)
             available = r.call('model/list')['data']
             model = next((m for m in available if m['id'] == p['model']), None)
+            if helper_model != RESEARCH_SUBAGENT_MODEL:
+                validate_model(helper_model, 'max')
+                if not any(m['id'] == helper_model and any(e['reasoningEffort'] == 'max' for e in m['supportedReasoningEfforts']) for m in available):
+                    raise ValueError('Requested helper model unavailable at Max effort')
             if not model or p['effort'] not in [e['reasoningEffort'] for e in model['supportedReasoningEfforts']]:
                 raise ValueError('Requested model/effort unavailable')
             if p.get('session') and p.get('ram'):
@@ -551,9 +556,9 @@ class Controller:
                          or p.get('lead_context_account', account) != account)
                 if fresh:tid=None
                 fresh=not bool(tid)
-                self.write_research_roles(self.workspace(p))
+                self.write_research_roles(self.workspace(p), helper_model)
                 config = {'agents.enabled': True, 'agents.max_concurrent_threads_per_session': max(1,p['helpers']),
-                          'agents.default_subagent_model':RESEARCH_SUBAGENT_MODEL, 'agents.default_subagent_reasoning_effort':'max',
+                          'agents.default_subagent_model':helper_model, 'agents.default_subagent_reasoning_effort':'max',
                           'model_reasoning_effort':p['effort'], 'skills.bundled.enabled':False,
                           'skills.include_instructions':False, 'features.apps':False, 'features.plugins':False,
                           'features.memories':False}
@@ -593,7 +598,8 @@ class Controller:
                         "fresh context (fork_turns=\"none\", or fork_context=false); do not resume or send "
                         "follow-ups to older helpers. Reuse useful findings through saved project files. "
                         "Helpers created in this session may be reused across turns and pauses within it. "
-                        f"Use {RESEARCH_SUBAGENT_MODEL} at Max reasoning for helpers and referees. This supersedes any "
+                        f"Use {helper_model} for research helpers and {RESEARCH_SUBAGENT_MODEL} for the independent referee, "
+                        "both at Max reasoning. This supersedes any "
                         "earlier instructions that specified a different helper model."}]}]})
                 self.apply_lead_settings(r,tid,p)
                 self.deliver_guidance(p)
@@ -601,7 +607,7 @@ class Controller:
                     'started':p['started'], 'deadline':p['deadline'], 'account':account,
                     'lead_thread_id':tid,'fresh_context':fresh,'model':p['model'],'effort':p['effort'],
                     'confirmed_model':p['model'],'queue_run_id':p.get('queue_run_id'),
-                    'subagent_model':RESEARCH_SUBAGENT_MODEL,
+                    'subagent_model':helper_model, 'helper_model_override':helper_model if helper_model != RESEARCH_SUBAGENT_MODEL else None,
                     'usage_baselines':{t['id']:json.loads(t['usage']) for t in self.store.rows('SELECT * FROM threads WHERE project=?',(ident,)) if t['usage']},
                     'allowance_start':self.store.settings()['limits'].get(account)})))
                 args = {'threadId':tid, 'status':'active', 'origin':'user'}
@@ -658,17 +664,18 @@ class Controller:
                 raise ValueError('This session has ended; start a new session')
             self.refresh_limits(p['account']);self.ensure_usage_allowed(p['account'])
             r=self.rpc(p['account'])
-            self.write_research_roles(self.workspace(p))
+            rows=self.store.rows('SELECT data FROM sessions WHERE id=?',(p['session'],))
+            record=json.loads(rows[0]['data']) if rows else {}
+            helper_model = record.get('helper_model_override') or RESEARCH_SUBAGENT_MODEL
+            self.write_research_roles(self.workspace(p), helper_model)
             r.call('thread/resume',{'threadId':p['thread'],'model':p['model'],
                 'config':{'model_reasoning_effort':p['effort'],'agents.enabled':bool(p['helpers']),
                           'agents.max_concurrent_threads_per_session':max(1,p['helpers']),
-                          'agents.default_subagent_model':RESEARCH_SUBAGENT_MODEL,
+                          'agents.default_subagent_model':helper_model,
                           'agents.default_subagent_reasoning_effort':'max'}})
             self.apply_lead_settings(r,p['thread'],p)
-            rows=self.store.rows('SELECT data FROM sessions WHERE id=?',(p['session'],))
-            record=json.loads(rows[0]['data']) if rows else {}
-            if record.get('subagent_model', RESEARCH_SUBAGENT_MODEL) != RESEARCH_SUBAGENT_MODEL:
-                notice = (f"Use {RESEARCH_SUBAGENT_MODEL} at Max reasoning for helpers and referees. "
+            if record.get('subagent_model', RESEARCH_SUBAGENT_MODEL) != helper_model:
+                notice = (f"Use {helper_model} for research helpers and {RESEARCH_SUBAGENT_MODEL} for referees, both at Max reasoning. "
                           "This supersedes earlier instructions about their model. For new assignments, "
                           "spawn fresh helpers rather than reusing helpers from before this model setting.")
                 r.call('thread/inject_items', {'threadId':p['thread'],'items':[
@@ -684,7 +691,7 @@ class Controller:
             p.update(state='running',reason='',last_resume=request_id)
             self.store.save(p)
             if rows:
-                record['subagent_model']=RESEARCH_SUBAGENT_MODEL
+                record['subagent_model']=helper_model
                 record.pop('ended',None);record.pop('allowance_end',None)
                 record.setdefault('events',[]).append({'kind':'resumed','at':now})
                 self.store.execute('UPDATE sessions SET data=? WHERE id=?',(json.dumps(record),p['session']))

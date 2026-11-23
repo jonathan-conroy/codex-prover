@@ -18,6 +18,10 @@ class Scheduler:
             CREATE TABLE IF NOT EXISTS scheduler_config(id INTEGER PRIMARY KEY,data TEXT);
             CREATE TABLE IF NOT EXISTS allowance_observations(account TEXT,at REAL,remaining REAL,reset REAL,workload REAL);
             CREATE TABLE IF NOT EXISTS activation_checks(account TEXT PRIMARY KEY,data TEXT);
+            CREATE TABLE IF NOT EXISTS session_followups(
+                after_session TEXT PRIMARY KEY, batch TEXT NOT NULL, project TEXT NOT NULL,
+                account TEXT NOT NULL, helper_model TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE,
+                status TEXT NOT NULL DEFAULT 'waiting', detail TEXT);
             ''')
             db.execute("INSERT OR IGNORE INTO scheduler_config VALUES (1,?)",(json.dumps({'enabled':True,'hours':5,'multipliers':{},'activation':False}),))
 
@@ -66,9 +70,11 @@ class Scheduler:
             # Don't project a historical outside burst indefinitely.
             outside*=min(1,1/max(1,t))
             if work>0 and measured<work:rate*=max(.25,measured/work)
+        reserved={r['after_session'] for r in self.store.rows("SELECT after_session FROM session_followups WHERE status='waiting'")}
         eligible=[]
         for e in self.entries():
             p=self.store.get(e['project'])
+            if p.get('session') in reserved:continue
             if e['enabled'] and e['remaining']>0 and p['state'] in ('draft','paused') and not self.store.rows("SELECT id FROM threads WHERE project=? AND kind!='discussion' AND active=1",(p['id'],)) and not (p['state']=='paused' and p.get('deadline',0)>now):eligible.append(e)
         add=sum(RATES[e['model']]/self.multiplier(a) for e in eligible[:max(0,2-len(active))])
         projected=(rate+outside)*t
@@ -101,6 +107,7 @@ class Scheduler:
                 except Exception:
                     import logging
                     logging.exception('Account activation pending: %s',a)
+            self.start_followups()
             if not self.config()['enabled']:return
             for a in sorted(self.store.settings()['accounts'],key=lambda a:self.store.settings()['limits'].get(a,{}).get('resetsAt') or 1e20):
                 f=self.forecast(a,now)
@@ -119,6 +126,49 @@ class Scheduler:
                 except Exception as error:
                     self.store.execute("UPDATE queue_runs SET state='attention',reason=? WHERE id=?",(str(error),rid))
                     self.hold(p['id'])
+    def start_followups(self):
+        """Dispatch each authorized successor once, after every predecessor in its batch settles."""
+        rows = self.store.rows("SELECT * FROM session_followups WHERE status='waiting'")
+        waiting_batches = set()
+        for row in rows:
+            p = self.store.get(row['project'])
+            if p.get('session') != row['after_session']:
+                continue
+            if p['state'] in BUSY or self.store.rows(
+                    "SELECT 1 FROM threads WHERE project=? AND kind!='discussion' AND active=1 LIMIT 1", (p['id'],)):
+                waiting_batches.add(row['batch'])
+
+        for row in rows:
+            if row['batch'] in waiting_batches:
+                continue
+            p = self.store.get(row['project'])
+            status, detail = 'skipped', ''
+            if p.get('last_start') == row['request_id']:
+                status = 'attention' if p['state'] == 'error' else 'started'
+                detail = p.get('reason') if status == 'attention' else p.get('session')
+            elif p.get('session') != row['after_session']:
+                detail = 'Another session already started'
+            elif p['state'] == 'finished' or self.c.research_status(p) == 'resolved':
+                detail = 'Resolved'
+            elif p.get('hidden') or p.get('selected_account') != row['account'] or p.get('reason') == 'Paused by user':
+                detail = 'Project hidden, account changed, or paused by user'
+            else:
+                limits = self.store.settings()['limits'].get(row['account'], {})
+                if limits.get('remaining') == 0 or limits.get('ordinaryUsageAllowed') is False:
+                    continue
+                try:
+                    successor = self.c.start(p['id'], row['request_id'], helper_model=row['helper_model'])
+                    status, detail = 'started', successor['session']
+                except Exception as error:
+                    # Preflight failures can be retried. Once start has claimed a session,
+                    # a lost acknowledgement must never create another one.
+                    failed = self.store.get(p['id'])
+                    status = 'attention' if failed.get('last_start') == row['request_id'] else 'waiting'
+                    detail = str(error)
+            if (row['status'], row['detail']) != (status, detail):
+                self.store.execute('UPDATE session_followups SET status=?,detail=? WHERE after_session=?',
+                                   (status, detail, row['after_session']))
+
     def reconcile(self):
         for run in self.store.rows("SELECT * FROM queue_runs WHERE state IN ('reserved','running','attention')"):
             p=self.store.get(run['project'])
