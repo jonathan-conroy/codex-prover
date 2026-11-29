@@ -127,6 +127,12 @@ class Store:
 
     def upgrade_model_defaults(self):
         aliases={'gpt-6.1-sol':'gpt-6.2-sol','gpt-6-astra':'gpt-6.2-astra'}
+        # Update project preferences in place, preserving display order and session history.
+        with self.db() as db:
+            db.execute("""UPDATE projects SET data=json_set(data,'$.subagent_model',?)
+                          WHERE json_extract(data,'$.subagent_model') IS NULL""", (RESEARCH_SUBAGENT_MODEL,))
+            db.execute("""UPDATE projects SET data=json_set(data,'$.effort','max')
+                          WHERE json_extract(data,'$.effort') IS NOT 'max'""")
         for p in self.projects():
             if p.get('model') in aliases:
                 p['model']=aliases[p['model']]
@@ -358,8 +364,10 @@ class Controller:
                         (turn.get('startedAt') or ended,turn['id'],t['id']))
             self.settle(p['id'])
 
-    def create(self, title, problem, model='gpt-6.2-sol', effort='max', hours=5, helpers=3, account=None):
-        validate_model(model,effort)
+    def create(self, title, problem, model='gpt-6.2-sol', *, hours=5, helpers=3, account=None,
+               subagent_model=RESEARCH_SUBAGENT_MODEL):
+        validate_model(model)
+        validate_model(subagent_model)
         hours = float(hours)
         if not 0.01 <= hours <= 168 or not 0 <= int(helpers) <= 3:
             raise ValueError('Duration must be 0.01–168 hours; helpers 0–3')
@@ -376,11 +384,11 @@ class Controller:
         (w / 'manuscript').mkdir()
         (w / 'manuscript/manuscript.tex').write_text('\\documentclass{article}\n\\usepackage{amsmath,amssymb,amsthm}\n\\usepackage[hidelinks]{hyperref}\n\\begin{document}\nResearch has not started.\n\\end{document}\n')
         (w / 'attachments').mkdir()
-        self.write_research_roles(w)
+        self.write_research_roles(w, subagent_model, subagent_model)
         (w / 'snapshot-candidate').write_text(SNAPSHOT_UTILITY)
         (w / 'snapshot-candidate').chmod(0o700)
         p = {'id': ident, 'title': title or 'Untitled research', 'state': 'draft',
-             'model': model, 'effort': effort, 'hours': hours, 'helpers': int(helpers),
+             'model': model, 'effort': 'max', 'subagent_model': subagent_model, 'hours': hours, 'helpers': int(helpers),
              'threads': {}, 'created': time.time(), 'reason': '', 'preview': {}, 'snapshots': {},
              'selected_account': selected, 'research_status': 'open'}
         self.store.save(p)
@@ -509,7 +517,7 @@ class Controller:
             project.setdefault('previous_acceptances', []).append(acceptance)
         self.store.save(project)
 
-    def start(self, ident, request_id, queue_run_id=None, *, helper_model=RESEARCH_SUBAGENT_MODEL, queue_reset=None):
+    def start(self, ident, request_id, queue_run_id=None, *, helper_model=None, queue_reset=None):
         with self.lock:
             p = self.store.get(ident)
             if p.get('last_start') == request_id or p['state'] in ('running', 'finishing', 'starting'):
@@ -520,8 +528,10 @@ class Controller:
                 raise ValueError("Wait for existing research workers to finish")
             reopening_resolved = self.research_status(p) == 'resolved'
             account = p.get('selected_account') or self.store.settings()['account']
-            session_settings = {key: p[key] for key in ('model', 'effort', 'hours', 'helpers')}
-            referee_model = RESEARCH_SUBAGENT_MODEL
+            session_settings = dict(model=p['model'], effort='max', hours=p['hours'], helpers=p['helpers'])
+            helper_override = helper_model
+            referee_model = p['subagent_model']
+            helper_model = helper_override or referee_model
             if queue_run_id:
                 from scheduler import QUEUE_MODEL, QUEUE_HOURS
 
@@ -543,10 +553,10 @@ class Controller:
             supported = {m['id']: {e['reasoningEffort'] for e in m['supportedReasoningEfforts']} for m in available}
             if effort not in supported.get(model, ()):
                 raise ValueError('Requested model/effort unavailable')
-            if helper_model != RESEARCH_SUBAGENT_MODEL:
-                validate_model(helper_model, 'max')
-                if 'max' not in supported.get(helper_model, ()):
-                    raise ValueError('Requested helper model unavailable at Max effort')
+            if session_settings['helpers']:
+                for subagent in {helper_model, referee_model}:
+                    if 'max' not in supported.get(subagent, ()):
+                        raise ValueError(f'{subagent} unavailable at Max effort')
             if p.get('session') and p.get('ram'):
                 p.setdefault('ram_history',{})[p['session']]=dict(p['ram'])
             if p.get('thread') and p.get('goal',{}).get('tokensUsed') is not None:
@@ -627,7 +637,7 @@ class Controller:
                     'lead_thread_id':tid,'fresh_context':fresh,'model':model,'effort':effort,
                     'confirmed_model':model,'queue_run_id':queue_run_id,
                     'referee_model':referee_model, 'helpers':session_settings['helpers'],
-                    'subagent_model':helper_model, 'helper_model_override':helper_model if helper_model != RESEARCH_SUBAGENT_MODEL else None,
+                    'subagent_model':helper_model, 'helper_model_override':helper_override,
                     'usage_baselines':{t['id']:json.loads(t['usage']) for t in self.store.rows('SELECT * FROM threads WHERE project=?',(ident,)) if t['usage']},
                     'allowance_start':self.store.settings()['limits'].get(account)})))
                 args = {'threadId':tid, 'status':'active', 'origin':'user'}
@@ -686,11 +696,14 @@ class Controller:
             r=self.rpc(p['account'])
             rows=self.store.rows('SELECT data FROM sessions WHERE id=?',(p['session'],))
             record=json.loads(rows[0]['data']) if rows else {}
-            helper_model = record.get('helper_model_override') or RESEARCH_SUBAGENT_MODEL
-            referee_model = record.get('referee_model', RESEARCH_SUBAGENT_MODEL)
-            session_settings = p
-            if record.get('queue_run_id') and referee_model != RESEARCH_SUBAGENT_MODEL:
-                session_settings = record
+            session_settings = dict(p, effort='max')
+            referee_model = p['subagent_model']
+            helper_model = record.get('helper_model_override') or referee_model
+            # Only newer queued sessions pin all models for the whole session.
+            if record.get('queue_run_id') and 'helpers' in record and record.get('referee_model') == 'gpt-6.2-astra':
+                session_settings = dict(record, effort='max')
+                helper_model = record['subagent_model']
+                referee_model = record['referee_model']
             self.write_research_roles(self.workspace(p), helper_model, referee_model)
             r.call('thread/resume',{'threadId':p['thread'],'model':session_settings['model'],
                 'config':{'model_reasoning_effort':session_settings['effort'],'agents.enabled':bool(session_settings['helpers']),
@@ -698,7 +711,8 @@ class Controller:
                           'agents.default_subagent_model':helper_model,
                           'agents.default_subagent_reasoning_effort':'max'}})
             self.apply_lead_settings(r,p['thread'],session_settings)
-            if record.get('subagent_model', RESEARCH_SUBAGENT_MODEL) != helper_model:
+            if (record.get('subagent_model', RESEARCH_SUBAGENT_MODEL) != helper_model or
+                    record.get('referee_model', RESEARCH_SUBAGENT_MODEL) != referee_model):
                 notice = (f"Use {helper_model} for research helpers and {referee_model} for referees, both at Max reasoning. "
                           "This supersedes earlier instructions about their model. For new assignments, "
                           "spawn fresh helpers rather than reusing helpers from before this model setting.")
@@ -715,7 +729,7 @@ class Controller:
             p.update(state='running',reason='',last_resume=request_id)
             self.store.save(p)
             if rows:
-                record['subagent_model']=helper_model
+                record.update(subagent_model=helper_model, referee_model=referee_model)
                 record.pop('ended',None);record.pop('allowance_end',None)
                 record.setdefault('events',[]).append({'kind':'resumed','at':now})
                 self.store.execute('UPDATE sessions SET data=? WHERE id=?',(json.dumps(record),p['session']))

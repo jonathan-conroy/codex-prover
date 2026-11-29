@@ -1,7 +1,5 @@
 """Dashboard choices and measurement presentation; no model calls."""
 MODEL_LABELS = {'gpt-6.2-sol': 'Sol 6.2', 'gpt-6.2-astra': 'Astra 6.2'}
-EFFORT_LABELS = {'low': 'Low', 'medium': 'Medium', 'high': 'High',
-                 'xhigh': 'Extra high', 'max': 'Max', 'ultra': 'Ultra'}
 
 
 def work_time(intervals,active_threads,now):
@@ -40,9 +38,9 @@ def session_control(project, account, now):
     return {'action':'start','label':'Start session','disabled':False}
 
 
-def validate_model(model, effort):
-    if model not in MODEL_LABELS or effort not in EFFORT_LABELS:
-        raise ValueError('Choose Sol or Astra and a listed reasoning effort')
+def validate_model(model):
+    if not isinstance(model, str) or model not in MODEL_LABELS:
+        raise ValueError('Choose Sol or Astra')
 
 
 def allowance_change(start, end):

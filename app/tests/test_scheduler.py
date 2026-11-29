@@ -201,13 +201,16 @@ def test_queued_astra_settings_are_scoped_to_the_session(c):
 
 
 def test_model_migration_preserves_historical_records(c):
-    p=c.create('Migration','P');p['model']='gpt-6-astra';c.store.save(p)
+    p=c.create('Migration','P');p.update(model='gpt-6-astra', effort='high')
+    del p['subagent_model']
+    c.store.save(p)
     c.store.execute('INSERT INTO queue_entries VALUES (?,0,?,2,0,1)',(p['id'],'gpt-6.1-sol'))
     historical=json.dumps({'model':'gpt-6-astra','confirmed_model':'gpt-6-astra'})
     c.store.execute('INSERT INTO sessions VALUES (?,?,?)',('old',p['id'],historical))
     role=c.workspace(p)/'.codex/agents/math_helper.toml';role.write_text('model = "gpt-6.1-sol"\n')
     c.store.upgrade_model_defaults();c.store.upgrade_model_defaults()
-    assert c.store.get(p['id'])['model']=='gpt-6.2-astra'
+    saved = c.store.get(p['id'])
+    assert (saved['model'], saved['effort'], saved['subagent_model']) == ('gpt-6.2-astra', 'max', 'gpt-6.2-sol')
     assert c.store.rows('SELECT model FROM queue_entries')[0]['model']=='gpt-6.2-sol'
     assert 'gpt-6.2-sol' in role.read_text()
     assert c.store.rows("SELECT data FROM sessions WHERE id='old'")[0]['data']==historical
@@ -305,6 +308,48 @@ def test_subagents_use_sol_on_astra_start_and_resume(c):
     assert any(method == 'thread/inject_items' and 'spawn fresh helpers' in str(params)
                for method, params in native.calls)
     assert c.store.get(ident)['thread'] == project['thread']
+
+
+def test_project_subagent_choice_on_create_and_paused_settings(c):
+    import tomllib
+    from server import make_app
+
+    native = Native()
+    c.rpc = lambda *args: native
+    c.refresh_limits = lambda *args: None
+    client = make_app(c).test_client()
+    form = client.get('/new').text
+    assert 'name="subagent_model"' in form and 'name="effort"' not in form
+    with client.session_transaction() as session:
+        csrf = {'X-CSRF-Token': session['csrf']}
+    sol, astra = 'gpt-6.2-sol', 'gpt-6.2-astra'
+    form = {'title':'Independent choices', 'model':sol, 'subagent_model':astra, 'effort':'low'}
+    assert client.post('/projects', data=form, headers=csrf).status_code == 302
+    p = c.store.projects()[0]
+    url = '/projects/'+p['id']
+    page = client.get(url).text
+    assert 'id="subagent_model"' in page and 'id="effort"' not in page
+    assert p['effort'] == 'max' and p['subagent_model'] == astra
+
+    def check_models(lead, subagent):
+        runtime = next(args for method,args in native.calls if 'config' in (args or {}))
+        assert runtime['model'] == lead and runtime['config']['model_reasoning_effort'] == 'max'
+        assert runtime['config']['agents.default_subagent_model'] == subagent
+        for role in ('math_helper', 'math_referee'):
+            config = tomllib.loads((c.workspace(p)/'.codex/agents'/(role+'.toml')).read_text())
+            assert config['model'] == subagent and config['model_reasoning_effort'] == 'max'
+
+    c.start(p['id'], 'start')
+    check_models(sol, astra)
+    c.pause(p['id'])
+    settings = {'model':astra, 'subagent_model':sol, 'hours':5, 'helpers':3}
+    assert client.post('/api'+url+'/settings', json=dict(settings,subagent_model='unknown'), headers=csrf).status_code == 400
+    assert client.post('/api'+url+'/settings', json=settings, headers=csrf).status_code == 200
+    native.calls.clear()
+    c.resume(p['id'], 'resume')
+    check_models(astra, sol)
+    assert any(method == 'thread/inject_items' and 'spawn fresh helpers' in str(args)
+               for method,args in native.calls)
 
 
 def test_batch_followups_wait_for_workers_skip_resolved_and_override_one_session(c):

@@ -19,9 +19,9 @@ import markdown
 from markupsafe import Markup, escape
 from werkzeug.utils import secure_filename
 
-from core import Controller, ROOT, checked, snapshot
+from core import Controller, RESEARCH_SUBAGENT_MODEL, ROOT, checked, snapshot
 from config import PORT, RUNTIME_UNIT
-from ui import MODEL_LABELS, EFFORT_LABELS, validate_model, session_control, work_time
+from ui import MODEL_LABELS, validate_model, session_control, work_time
 
 
 def rendered(text):
@@ -67,7 +67,7 @@ def make_app(controller=None):
                         'status-in-review','status-open','status-resolved'}:
             raise ValueError('Unknown icon')
         return Markup((Path(__file__).parent/'static/icons'/f'{name}.svg').read_text())
-    app.jinja_env.globals.update(model_labels=MODEL_LABELS,effort_labels=EFFORT_LABELS,icon=icon)
+    app.jinja_env.globals.update(model_labels=MODEL_LABELS,icon=icon)
 
     @app.before_request
     def protect():
@@ -156,8 +156,9 @@ def make_app(controller=None):
     @app.post('/projects')
     def create():
         p=c.create(request.form.get('title'),request.form.get('problem',''),
-            request.form.get('model','gpt-6.2-sol'),request.form.get('effort','max'),
-            request.form.get('hours',5),request.form.get('helpers',3),request.form.get('account'))
+            model=request.form.get('model','gpt-6.2-sol'), hours=request.form.get('hours',5),
+            helpers=request.form.get('helpers',3), account=request.form.get('account'),
+            subagent_model=request.form.get('subagent_model',RESEARCH_SUBAGENT_MODEL))
         for f in request.files.getlist('attachments'):
             name=secure_filename(f.filename or '')
             if name:
@@ -334,7 +335,9 @@ def make_app(controller=None):
                 hours=float(body['hours']);helpers=int(body['helpers'])
                 if not 0.01<=hours<=168 or not 0<=helpers<=3:
                     raise ValueError('Invalid duration/helper count')
-                validate_model(body['model'],body['effort'])
+                validate_model(body['model'])
+                subagent_model = body.get('subagent_model', p['subagent_model'])
+                validate_model(subagent_model)
                 selected=body.get('account') or p.get('selected_account') or p.get('account') or c.store.settings()['account']
                 if selected not in c.store.settings().get('accounts',{}):
                     raise ValueError('Choose a signed-in account')
@@ -353,7 +356,7 @@ def make_app(controller=None):
                     # An explicit uncheck postpones a due refresh by one session.
                     if not p['fresh_lead_next'] and c.lead_refresh_checked(p):
                         p['skip_lead_refresh_next'] = True
-                p.update(hours=hours,helpers=helpers,model=body['model'],effort=body['effort'],selected_account=selected)
+                p.update(hours=hours,helpers=helpers,model=body['model'],effort='max',subagent_model=subagent_model,selected_account=selected)
                 c.store.save(p)
         elif action=='hide':
             with c.lock:

@@ -63,14 +63,17 @@ function renderGuidance(d){
 }
 function syncSettings(d){
   const p=d.project,s=d.settings,active=['running','starting','finishing'].includes(p.state),paused=p.state==='paused'&&p.deadline>d.now;
-  byId('settings-note').textContent=active?'Pause the session to change these.':paused?'Model, effort and helpers apply when you resume; session length applies next session. End the session to switch accounts.':'Changes apply to the next session.';
-  for(const id of ['account','model','effort','hours','helpers','lead_refresh_every','fresh_lead_next'])byId(id).disabled=active||(id==='account'&&paused);
+  let note='Changes apply to the next session.';
+  if(active)note='Pause the session to change these.';
+  else if(paused)note=p.queue_run_id?'This queued session uses its scheduled models. Changes apply to your next manual session.':'Models and helper count apply when you resume. Session length applies next session. End the session to switch accounts.';
+  byId('settings-note').textContent=note;
+  for(const id of ['account','model','subagent_model','hours','helpers','lead_refresh_every','fresh_lead_next'])byId(id).disabled=active||(id==='account'&&paused);
   byId('save-settings').disabled=active;
   const account=p.selected_account||p.account||s.account;
   const opts=Object.entries(s.accounts||{}).map(([key,a])=>'<option value="'+esc(key)+'">'+esc(a.label||a.email||key.toUpperCase())+'</option>').join('');
   if(byId('account').dataset.options!==opts){byId('account').innerHTML=opts;byId('account').dataset.options=opts}
   if(!settingsReady||!byId('v-settings').contains(document.activeElement)){
-    byId('account').value=account;byId('model').value=p.model;byId('effort').value=p.effort;byId('hours').value=p.hours;byId('helpers').value=p.helpers;byId('lead_refresh_every').value=p.lead_refresh_every??2;
+    byId('account').value=account;byId('model').value=p.model;byId('subagent_model').value=p.subagent_model;byId('hours').value=p.hours;byId('helpers').value=p.helpers;byId('lead_refresh_every').value=p.lead_refresh_every??2;
   }
   if(!freshContextEdited)byId('fresh_lead_next').checked=d.lead_refresh_checked;
   settingsReady=true;
@@ -139,7 +142,7 @@ byId('session-action').addEventListener('click',e=>act(e.currentTarget.dataset.a
 byId('end-session').addEventListener('click',e=>act('end_session',{},e.currentTarget));
 byId('fresh_lead_next').addEventListener('change',()=>{freshContextEdited=true});
 byId('save-settings').addEventListener('click',async e=>{
-  const fields=['account','model','effort','hours','helpers','lead_refresh_every'];
+  const fields=['account','model','subagent_model','hours','helpers','lead_refresh_every'];
   const body=Object.fromEntries(fields.map(k=>[k,byId(k).value]));
   if(freshContextEdited)body.fresh_lead_next=byId('fresh_lead_next').checked;
   if(await act('settings',body,e.currentTarget))freshContextEdited=false;
