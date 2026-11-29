@@ -52,10 +52,10 @@ def test_queue_migration_and_history_retained(c):
 
     restarted = Controller(Store(c.store.root), connect=False).scheduler
     assert restarted.layout()[:2] == [queued['id'], None]
-    assert restarted.history()[0]['sessions_run'] == 1
+    assert len(c.store.rows('SELECT id FROM queue_runs WHERE counted=1')) == 1
     restarted.hold(queued['id'])
     assert restarted.layout()[0] is None
-    assert restarted.history()[0]['sessions_run'] == 1
+    assert len(c.store.rows('SELECT id FROM queue_runs WHERE counted=1')) == 1
 
 
 def test_forecast_ratio_and_external_usage(c):
@@ -128,7 +128,7 @@ def test_shared_rotation_and_global_three_project_cap(c):
     other.scheduler.memory_room = lambda: True
     other.scheduler.dispatch(now)
     assert admitted[-1] == (projects[2], 'b')
-    assert sum(row['sessions_run'] for row in other.scheduler.history()) == 3
+    assert len(other.store.rows('SELECT id FROM queue_runs WHERE counted=1')) == 3
 
 
 def test_quota_completion_settles_and_keeps_context_count(c):

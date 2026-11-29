@@ -121,7 +121,7 @@ Codex workspace permissions. Use a trusted machine or a dedicated OS account.
    final corrections. Partial progress remains available between sessions.
 
 Drag a project above the divider on the home page to put it in the queue. The
-divider can also move, and the drag handles accept the up and down arrow keys.
+project drag handles also accept the up and down arrow keys.
 With **Enable queue** on, the scheduler rotates through eligible projects as
 each account's weekly reset approaches. It counts manual projects toward its
 three-project limit. Queued sessions use Astra 6.2 Max for the lead, helpers,

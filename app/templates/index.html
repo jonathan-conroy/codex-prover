@@ -19,8 +19,7 @@
 <div class="plist" id="plist">
   {% for item in queue.order %}
   {% if item is none %}
-  <div class="queue-divider" data-sort-item="" aria-label="Queue boundary">
-    <button class="sort-grip" type="button" aria-label="Move queue boundary" title="Drag or use the arrow keys"><span></span></button>
+  <div class="queue-divider" data-sort-item="" role="separator" aria-label="Queue boundary">
     <span class="queue-divider-rule"></span>
   </div>
   {% else %}
@@ -29,8 +28,5 @@
   {% endfor %}
   {% if queue.order|length == 1 %}<p class="pempty">{% if not settings.accounts %}Add a Codex account using Accounts → Add account to get started.{% else %}No active projects.{% endif %}</p>{% endif %}
 </div>
-{% if queue_history %}<details class="parch queue-history"><summary class="parch-head">Queue history</summary><div class="plist">
-  {% for row in queue_history %}<div class="queue-history-row"><a href="/projects/{{row.project}}">{{row.title}}</a><span>{{row.sessions_run}} {{'session' if row.sessions_run == 1 else 'sessions'}}</span></div>{% endfor %}
-</div></details>{% endif %}
 {% set hidden=projects|selectattr('hidden')|list %}{% if hidden %}<details class="parch"><summary class="parch-head">Hidden <span class="count">{{hidden|length}}</span></summary><div class="plist">{% for p in hidden %}{% include '_project_row.html' %}{% endfor %}</div></details>{% endif %}</div>
 </section><div class="modal" id="account-modal" hidden><div class="mcard" role="dialog" aria-modal="true" aria-labelledby="account-modal-title"><h2 id="account-modal-title">Add account</h2><div class="mfield"><label class="nf-label" for="account-name">Name</label><input id="account-name" autocomplete="off" placeholder="Lab account"></div><div class="signin" id="signin"><span id="signin-text">Sign in to the Codex account you want to add.</span><button type="button" class="btn sm" id="signin-button">Sign in</button></div><p class="nf-err" id="account-error" hidden></p><div class="mfoot"><button type="button" class="btn quiet" id="modal-cancel">Cancel</button><button type="button" class="btn primary" id="modal-add" disabled>Add account</button></div></div></div></div><script id="home-queue-state" type="application/json">{{queue|tojson}}</script><script src="/static/home.js"></script><script src="/static/project_order.js"></script>{% endblock %}

@@ -171,11 +171,6 @@ class Scheduler:
             next_start['label'] = settings['accounts'][key].get('label', key.upper())
         return {'order': order, 'enabled': enabled, 'next_start': next_start}
 
-    def history(self):
-        return self.store.rows('''SELECT p.id AS project, json_extract(p.data,'$.title') AS title,
-            COUNT(*) AS sessions_run FROM queue_runs r JOIN projects p ON r.project=p.id
-            WHERE r.counted=1 GROUP BY p.id ORDER BY MAX(r.created) DESC''')
-
     def tick(self):
         now=time.time()
         if now-self.last_tick<60:return

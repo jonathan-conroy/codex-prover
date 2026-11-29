@@ -91,8 +91,7 @@ def make_app(controller=None):
         queue = c.scheduler.view(projects)
         projects_by_id = {p['id']: p for p in projects}
         return render_template('index.html', projects=projects, projects_by_id=projects_by_id,
-                               queue=queue, queue_history=c.scheduler.history(),
-                               settings=c.store.settings(), now=time.time())
+                               queue=queue, settings=c.store.settings(), now=time.time())
 
     def old_project_rows():
         path=c.store.root/'archives/old-projects.json'
