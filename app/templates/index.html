@@ -26,8 +26,7 @@
   {% for item in queue.order %}
   {% if item is none %}
   <div class="queue-divider" data-sort-item="" role="separator" aria-label="Queue boundary">
-    <span class="queue-divider-label">Queued above</span>
-    <span class="queue-divider-rule"></span>
+    <span class="queue-divider-label">queued above</span>
   </div>
   {% else %}
   {% set p=projects_by_id[item] %}{% include '_project_row.html' %}
