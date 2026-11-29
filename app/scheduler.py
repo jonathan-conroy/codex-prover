@@ -1,16 +1,22 @@
 """Durable shared queue and account window maintenance; no scheduling model calls."""
 import json
+import logging
 import time
 import uuid
 from pathlib import Path
 
-# Initial 6.2 forecasts inherit prior-generation measurements until calibrated.
-RATES={'gpt-6.2-sol':1.5747,'gpt-6.2-astra':3.8300}
+# Weekly percentage points per project-hour, normalized to Gmail's allowance.
+# All-Astra seed: 48 + 12 + 55 points over 24.7 project-hours (Nov 19-23).
+MANUAL_RATES = {'gpt-6.2-sol': 1.5747, 'gpt-6.2-astra': 3.8300}
+QUEUE_RATE = 4.7
+QUEUE_MODEL = 'gpt-6.2-astra'
+QUEUE_HOURS = 5
+QUEUE_PARALLELISM = 3
 BUSY=('running','starting','finishing')
 
 class Scheduler:
     def __init__(self,c):
-        self.c=c;self.store=c.store;self.last_tick=0;self.shortfalls={}
+        self.c=c;self.store=c.store;self.last_tick=0
         with self.store.db() as db:
             db.executescript('''
             CREATE TABLE IF NOT EXISTS queue_entries(project TEXT PRIMARY KEY,priority INTEGER,model TEXT,remaining INTEGER,next_round INTEGER DEFAULT 0,enabled INTEGER DEFAULT 1);
@@ -23,26 +29,67 @@ class Scheduler:
                 account TEXT NOT NULL, helper_model TEXT NOT NULL, request_id TEXT NOT NULL UNIQUE,
                 status TEXT NOT NULL DEFAULT 'waiting', detail TEXT);
             ''')
-            db.execute("INSERT OR IGNORE INTO scheduler_config VALUES (1,?)",(json.dumps({'enabled':True,'hours':5,'multipliers':{},'activation':False}),))
+            db.execute("INSERT OR IGNORE INTO scheduler_config VALUES (1,?)",(json.dumps({'enabled':True,'multipliers':{},'activation':False}),))
+        self.migrate_layout()
 
     def config(self):return json.loads(self.store.rows('SELECT data FROM scheduler_config WHERE id=1')[0]['data'])
     def configure(self,**changes):
         v=self.config();v.update(changes);self.store.execute('UPDATE scheduler_config SET data=? WHERE id=1',(json.dumps(v),))
     def multiplier(self,a):return max(.1,float(self.config().get('multipliers',{}).get(a,1)))
-    def hold(self,p):self.store.execute('UPDATE queue_entries SET enabled=0 WHERE project=?',(p,))
-    def entries(self):return self.store.rows('SELECT * FROM queue_entries ORDER BY next_round,priority')
-    def count_run(self,p):
-        rid=p.get('queue_run_id')
-        if not rid:return
-        with self.store.db() as db:
-            row=db.execute('SELECT counted FROM queue_runs WHERE id=?',(rid,)).fetchone()
-            if row and not row['counted']:
-                db.execute("UPDATE queue_runs SET counted=1,state='running',session=? WHERE id=?",(p['session'],rid))
-                db.execute('UPDATE queue_entries SET remaining=MAX(0,remaining-1),next_round=next_round+1 WHERE project=?',(p['id'],))
-    def observe(self,a,o):
-        if not o.get('fresh') or o.get('remaining') is None:return
-        workload=sum(RATES.get(p['model'],RATES['gpt-6.2-sol'])/self.multiplier(a) for p in self.store.projects() if p.get('account')==a and p['state'] in BUSY)
-        self.store.execute('INSERT INTO allowance_observations VALUES (?,?,?,?,?)',(a,o['observed'],o['remaining'],o.get('resetsAt'),workload))
+    def migrate_layout(self):
+        if 'project_order' in self.config():
+            return
+        visible = [p for p in self.store.projects() if not p.get('hidden')]
+        rank = {'running': 0, 'starting': 0, 'finishing': 0, 'paused': 1, 'draft': 2}
+        visible.sort(key=lambda p: (rank.get(p['state'], 3), -p.get('created', 0)))
+        projects = {p['id']: p for p in visible}
+        queued = [r['project'] for r in self.store.rows(
+            "SELECT project FROM queue_entries WHERE enabled=1 AND remaining>0 ORDER BY priority")
+            if r['project'] in projects and self.c.research_status(projects[r['project']]) != 'resolved']
+        # Preserve history while starting the new rotation at the visible top.
+        previous_run = self.store.rows('SELECT COALESCE(MAX(rowid),0) AS row FROM queue_runs')[0]['row']
+        self.configure(project_order=[*queued, None, *(ident for ident in projects if ident not in queued)],
+                       rotation_after=previous_run)
+
+    def layout(self, projects=None):
+        if projects is None:
+            projects = self.store.projects()
+        visible = {p['id'] for p in projects if not p.get('hidden')}
+        order = [key for key in self.config()['project_order'] if key is None or key in visible]
+        # Newly created and restored items appear below the divider.
+        order.extend(p['id'] for p in sorted(projects, key=lambda p: p['created'])
+                     if p['id'] in visible and p['id'] not in order)
+        return order
+
+    def hold(self, ident):
+        order = self.layout()
+        if ident in order[:order.index(None)]:
+            order.remove(ident)
+            order.insert(order.index(None) + 1, ident)
+            self.configure(project_order=order)
+
+    def count_run(self, p):
+        if p.get('queue_run_id'):
+            self.store.execute(
+                "UPDATE queue_runs SET counted=1,state='running',session=? WHERE id=? AND counted=0",
+                (p['session'], p['queue_run_id']))
+
+    def project_rate(self, project):
+        # Older queue sessions did not override the project model or referee.
+        if project.get('queue_run_id'):
+            rows = self.store.rows('SELECT data FROM sessions WHERE id=?', (project.get('session'),))
+            if rows and json.loads(rows[0]['data']).get('referee_model') == QUEUE_MODEL:
+                return QUEUE_RATE
+        return MANUAL_RATES.get(project['model'], MANUAL_RATES['gpt-6.2-sol'])
+
+    def observe(self, account, observation):
+        if not observation.get('fresh') or observation.get('remaining') is None:
+            return
+        workload = sum(self.project_rate(p) / self.multiplier(account)
+                       for p in self.store.projects() if p.get('account') == account and p['state'] in BUSY)
+        self.store.execute('INSERT INTO allowance_observations VALUES (?,?,?,?,?)',
+                           (account, observation['observed'], observation['remaining'], observation.get('resetsAt'), workload))
+
     def memory_room(self):
         try:
             mem={l.split(':')[0]:int(l.split()[1])*1024 for l in Path('/proc/meminfo').read_text().splitlines()}
@@ -55,41 +102,80 @@ class Scheduler:
             limits=[int(p.read_text())/1024**2 for p in groups if p.read_text().strip().isdigit()]
             return bool(limits) and min(limits)-used>850
         except (OSError,ValueError):return False
-    def forecast(self,a,now):
-        o=self.store.settings()['limits'].get(a,{})
-        r=o.get('remaining');reset=o.get('resetsAt');t=max(0,(reset-now)/3600) if reset else 0
-        active=[p for p in self.store.projects() if p.get('account')==a and p['state'] in BUSY]
-        rate=sum(RATES.get(p['model'],1.5747)/self.multiplier(a) for p in active)
-        obs=self.store.rows('SELECT * FROM allowance_observations WHERE account=? AND at>? ORDER BY at',(a,now-5400))
-        measured=None;outside=0
-        if len(obs)>1 and obs[-1]['at']-obs[0]['at']>=1800 and abs(obs[-1]['reset']-obs[0]['reset'])<60:
-            hours=(obs[-1]['at']-obs[0]['at'])/3600
-            measured=max(0,(obs[0]['remaining']-obs[-1]['remaining'])/hours)
-            work=sum(x['workload'] for x in obs)/len(obs)
-            outside=max(0,measured-work)
-            # Don't project a historical outside burst indefinitely.
-            outside*=min(1,1/max(1,t))
-            if work>0 and measured<work:rate*=max(.25,measured/work)
-        reserved={r['after_session'] for r in self.store.rows("SELECT after_session FROM session_followups WHERE status='waiting'")}
-        eligible=[]
-        for e in self.entries():
-            p=self.store.get(e['project'])
-            if p.get('session') in reserved:continue
-            if e['enabled'] and e['remaining']>0 and p['state'] in ('draft','paused') and not self.store.rows("SELECT id FROM threads WHERE project=? AND kind!='discussion' AND active=1",(p['id'],)) and not (p['state']=='paused' and p.get('deadline',0)>now):eligible.append(e)
-        add=sum(RATES[e['model']]/self.multiplier(a) for e in eligible[:max(0,2-len(active))])
-        projected=(rate+outside)*t
-        due=r is not None and t>0 and projected<r and (rate+outside+add)*t<=r
-        shortfall=r is not None and measured is not None and measured*t<r-max(2,.1*r)
-        recent=self.store.rows('SELECT created FROM queue_runs WHERE account=? ORDER BY created DESC LIMIT 1',(a,))
-        ready=not recent or now-recent[0]['created']>900
-        demand=sum(e['remaining']*min(self.config()['hours'],t)*RATES[e['model']]/self.multiplier(a) for e in eligible)
-        # Display the same two-project forecast used for admission; no new scheduling rule.
-        forecast_rate=rate+outside+add
-        estimated_start=(max(now,reset-(r/forecast_rate)*3600) if reset and r is not None and forecast_rate>0 and eligible else None)
-        return dict(estimated_duration_hours=round(r/forecast_rate,1) if r is not None and forecast_rate>0 and eligible else None,estimated_start=estimated_start,account=a,demand=round(demand,2),predicted_remainder=round(max(0,(r or 0)-projected-demand),2),remaining=r,hours_left=round(t,2),rate=round(rate+outside,2),measured=measured,reset=reset,active=len(active),due=due or (bool(active) and shortfall and ready),eligible=eligible,stale=now-o.get('observed',0)>600 or not o.get('fresh'),allowed=o.get('ordinaryUsageAllowed') is not False)
-    def view(self):
-        now=time.time();titles={p['id']:p['title'] for p in self.store.projects()}
-        return dict(config=self.config(),entries=[dict(e,title=titles.get(e['project'],e['project'])) for e in self.entries()],history=[dict(r,title=titles.get(r['project'],r['project'])) for r in self.store.rows('SELECT project,COUNT(*) AS sessions_run,MAX(created) AS last FROM queue_runs WHERE counted=1 GROUP BY project')],runs=self.store.rows('SELECT * FROM queue_runs ORDER BY created DESC LIMIT 50'),accounts=[dict(self.forecast(a,now),activation=json.loads(rows[0]['data']) if (rows:=self.store.rows('SELECT data FROM activation_checks WHERE account=?',(a,))) else {}) for a in self.store.settings()['accounts']])
+    def active_projects(self, projects):
+        active = {p['id'] for p in projects if p['state'] in BUSY}
+        active.update(r['project'] for r in self.store.rows(
+            "SELECT DISTINCT project FROM threads WHERE kind!='discussion' AND active=1"))
+        return active
+
+    def eligible_projects(self, projects, queued, active, now):
+        if not queued:
+            return []
+        by_id = {p['id']: p for p in projects}
+        reserved = {r['after_session'] for r in self.store.rows(
+            "SELECT after_session FROM session_followups WHERE status='waiting'")}
+        previous = self.store.rows(
+            'SELECT project FROM queue_runs WHERE counted=1 AND rowid>? ORDER BY rowid DESC LIMIT 1',
+            (self.config().get('rotation_after', 0),))
+        if previous and previous[0]['project'] in queued:
+            pivot = queued.index(previous[0]['project']) + 1
+            queued = queued[pivot:] + queued[:pivot]
+        return [by_id[ident] for ident in queued if ident not in active
+                and by_id[ident].get('session') not in reserved
+                and by_id[ident]['state'] in ('draft', 'paused')
+                and (by_id[ident]['state'] != 'paused' or by_id[ident].get('deadline', 0) <= now)
+                and self.c.research_status(by_id[ident]) not in ('resolved', 'in_review')]
+
+    def forecast(self, account, observation, projects, free_slots, candidates, now):
+        remaining, reset = observation.get('remaining'), observation.get('resetsAt')
+        if (not observation.get('fresh') or now-observation.get('observed', 0) > 600
+                or observation.get('ordinaryUsageAllowed') is False
+                or not remaining or not reset or reset <= now or not candidates or free_slots <= 0):
+            return None
+
+        scale = self.multiplier(account)
+        hours = (reset-now) / 3600
+        current_rate = sum(self.project_rate(p) / scale for p in projects
+                           if p['state'] in BUSY and p.get('account') == account)
+        samples = self.store.rows(
+            'SELECT * FROM allowance_observations WHERE account=? AND at>? AND ABS(reset-?)<60 ORDER BY at',
+            (account, now-5400, reset))
+        if len(samples) > 1 and samples[-1]['at']-samples[0]['at'] >= 1800:
+            measured = (samples[0]['remaining']-samples[-1]['remaining']) * 3600 / (samples[-1]['at']-samples[0]['at'])
+            local = sum(s['workload'] for s in samples) / len(samples)
+            # A recent outside burst informs the estimate for at most an hour.
+            current_rate += max(0, measured-local) / max(1, hours)
+
+        if current_rate*hours >= remaining:
+            return None
+        added_rate = min(free_slots, candidates)*QUEUE_RATE/scale
+        estimate = reset - remaining/(current_rate+added_rate)*3600
+        return {'account': account, 'estimated_start': max(now, estimate), 'due': estimate <= now, 'reset': reset}
+
+    def view(self, projects=None):
+        if projects is None:
+            projects = self.store.projects()
+        order = self.layout(projects)
+        queued = order[:order.index(None)]
+        enabled = self.config()['enabled']
+        active = self.active_projects(projects)
+        settings = self.store.settings()
+        now = time.time()
+        eligible = self.eligible_projects(projects, queued, active, now) if enabled else []
+        estimates = [forecast for a in settings['accounts']
+                     if (forecast := self.forecast(a, settings['limits'].get(a, {}), projects,
+                                                   QUEUE_PARALLELISM-len(active), len(eligible), now))]
+        next_start = min(estimates, key=lambda f: (f['estimated_start'], f['reset']), default=None)
+        if next_start:
+            key = next_start['account']
+            next_start['label'] = settings['accounts'][key].get('label', key.upper())
+        return {'order': order, 'enabled': enabled, 'next_start': next_start}
+
+    def history(self):
+        return self.store.rows('''SELECT p.id AS project, json_extract(p.data,'$.title') AS title,
+            COUNT(*) AS sessions_run FROM queue_runs r JOIN projects p ON r.project=p.id
+            WHERE r.counted=1 GROUP BY p.id ORDER BY MAX(r.created) DESC''')
+
     def tick(self):
         now=time.time()
         if now-self.last_tick<60:return
@@ -102,30 +188,58 @@ class Scheduler:
                         turns=self.c.rpc(p['account']).call('thread/turns/list',{'threadId':p['thread'],'limit':1,'itemsView':'summary'}).get('data',[])
                         if turns and (turns[0].get('startedAt') or 0)>=p.get('started',0)-2:self.c.count_session(p)
                     except Exception:pass
-            for a in self.store.settings()['accounts']:
-                try:self.activation(a,now)
+            for account in self.store.settings()['accounts']:
+                try:
+                    self.activation(account,now)
                 except Exception:
-                    import logging
-                    logging.exception('Account activation pending: %s',a)
+                    logging.exception('Account activation pending: %s',account)
             self.start_followups()
-            if not self.config()['enabled']:return
-            for a in sorted(self.store.settings()['accounts'],key=lambda a:self.store.settings()['limits'].get(a,{}).get('resetsAt') or 1e20):
-                f=self.forecast(a,now)
-                if f['stale'] or not f['allowed'] or not f['remaining'] or not f['due'] or not f['eligible']:
-                    self.shortfalls.pop(a,None);continue
-                if f['active']>=2:
-                    hits,at=self.shortfalls.get(a,(0,0))
-                    if now-at>=300:self.shortfalls[a]=(hits+1,now)
-                    if self.shortfalls.get(a,(0,0))[0]<2:continue
-                if not self.memory_room():continue
-                self.shortfalls.pop(a,None)
-                e=f['eligible'][0];p=self.store.get(e['project']);rid=uuid.uuid4().hex
-                self.store.execute('INSERT INTO queue_runs(id,project,account,request_id,state,created) VALUES (?,?,?,?,?,?)',(rid,p['id'],a,rid,'reserved',now))
-                p.update(selected_account=a,model=e['model'],effort='max',hours=self.config()['hours'],queue_run_id=rid);self.store.save(p)
-                try:self.c.start(p['id'],rid,queue_run_id=rid)
+            if self.config()['enabled']:
+                self.dispatch(now)
+
+    def dispatch(self, now):
+        projects = self.store.projects()
+        active = self.active_projects(projects)
+        free_slots = QUEUE_PARALLELISM-len(active)
+        if free_slots <= 0:
+            return
+        order = self.layout(projects)
+        queued = order[:order.index(None)]
+        eligible = self.eligible_projects(projects, queued, active, now)
+        if not eligible or not self.memory_room():
+            return
+        settings = self.store.settings()
+        recent_failures = {(r['project'], r['account']) for r in self.store.rows(
+            "SELECT project,account FROM queue_runs WHERE state='attention' AND created>?", (now-900,))}
+        accounts = sorted(settings['accounts'], key=lambda a: settings['limits'].get(a, {}).get('resetsAt') or float('inf'))
+        for account in accounts:
+            candidates = [p for p in eligible if (p['id'], account) not in recent_failures]
+            forecast = self.forecast(account, settings['limits'].get(account, {}), projects,
+                                     free_slots, len(candidates), now)
+            if not forecast or not forecast['due']:
+                continue
+            for p in candidates:
+                if not free_slots or not self.memory_room():
+                    return
+                ident = p['id']
+                request_id = uuid.uuid4().hex
+                self.store.execute(
+                    "INSERT INTO queue_runs(id,project,account,request_id,state,created) VALUES (?,?,?,?,'reserved',?)",
+                    (request_id, ident, account, request_id, time.time()))
+                # Retry an interrupted admission on a later tick. Other candidates can still run.
+                try:
+                    self.c.start(ident, request_id, queue_run_id=request_id, queue_reset=forecast['reset'])
                 except Exception as error:
-                    self.store.execute("UPDATE queue_runs SET state='attention',reason=? WHERE id=?",(str(error),rid))
-                    self.hold(p['id'])
+                    self.store.execute("UPDATE queue_runs SET state='attention',reason=? WHERE id=?",
+                                       (str(error), request_id))
+                    if self.store.get(ident).get('last_start') == request_id:
+                        # A native start may have happened before an RPC failed.
+                        free_slots -= 1
+                        eligible.remove(p)
+                    continue
+                free_slots -= 1
+                eligible.remove(p)
+
     def start_followups(self):
         """Dispatch each authorized successor once, after every predecessor in its batch settles."""
         rows = self.store.rows("SELECT * FROM session_followups WHERE status='waiting'")

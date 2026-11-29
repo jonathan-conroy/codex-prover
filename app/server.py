@@ -88,9 +88,11 @@ def make_app(controller=None):
         for p in projects:
             p['research_status']=c.research_status(p)
             p['session_count']=len(c.store.rows('SELECT id FROM sessions WHERE project=?',(p['id'],)))
-        rank={'running':0,'starting':0,'finishing':0,'paused':1,'draft':2}
-        projects.sort(key=lambda p:(rank.get(p['state'],3),-p.get('created',0)))
-        return render_template('index.html',projects=projects,settings=c.store.settings(),now=time.time())
+        queue = c.scheduler.view(projects)
+        projects_by_id = {p['id']: p for p in projects}
+        return render_template('index.html', projects=projects, projects_by_id=projects_by_id,
+                               queue=queue, queue_history=c.scheduler.history(),
+                               settings=c.store.settings(), now=time.time())
 
     def old_project_rows():
         path=c.store.root/'archives/old-projects.json'
@@ -107,60 +109,29 @@ def make_app(controller=None):
 
     @app.get('/queue')
     def queue_page():
-        return render_template('queue.html',data=c.scheduler.view(),projects=c.store.projects(),settings=c.store.settings())
+        return redirect('/')
 
     @app.get('/api/queue')
-    def queue_status():return jsonify(c.scheduler.view())
+    def queue_status():
+        return jsonify(c.scheduler.view())
 
     @app.post('/api/queue')
     def queue_edit():
-        b=request.get_json() or {}
+        body = request.get_json()
         with c.lock:
-            if b.get('action')=='save':
-                entries=b.get('entries',[])
-                expected=b.get('expected',[])
-                if not isinstance(entries,list) or not isinstance(expected,list):raise ValueError('Invalid queue')
-                hours=float(b['config']['hours'])
-                if not .01<=hours<=168:raise ValueError('Invalid duration')
-                seen=set()
-                for entry in entries:
-                    ident=entry['project'];c.store.get(ident)
-                    if ident in seen:raise ValueError('Duplicate queue project')
-                    seen.add(ident);validate_model(entry['model'],'max')
-                    if not 0<=int(entry['remaining'])<=1000:raise ValueError('Invalid session count')
-                with c.store.db() as db:
-                    db.execute('BEGIN IMMEDIATE')
-                    current=[dict(r) for r in db.execute('SELECT * FROM queue_entries')]
-                    fields=('project','priority','model','remaining','next_round','enabled')
-                    signature=lambda items:sorted(tuple(e[k] for k in fields) for e in items)
-                    if signature(current)!=signature(expected):
-                        raise ValueError('The queue changed while you were editing. Reload before saving.')
-                    old={e['project']:e for e in current}
-                    frontier=min((e['next_round'] for e in current if e['remaining']>0),default=0)
-                    db.execute('DELETE FROM queue_entries')
-                    for priority,entry in enumerate(entries):
-                        previous=old.get(entry['project'],{})
-                        db.execute('INSERT INTO queue_entries VALUES (?,?,?,?,?,?)',
-                            (entry['project'],priority,entry['model'],int(entry['remaining']),previous.get('next_round',frontier),previous.get('enabled',1)))
-                    config=json.loads(db.execute('SELECT data FROM scheduler_config WHERE id=1').fetchone()['data'])
-                    config.update(hours=hours,enabled=bool(b['config'].get('enabled')),activation=bool(b['config'].get('activation')))
-                    db.execute('UPDATE scheduler_config SET data=? WHERE id=1',(json.dumps(config),))
-            elif b.get('action')=='config':
-                hours=float(b.get('hours',5))
-                if not .01<=hours<=168:raise ValueError('Invalid duration')
-                c.scheduler.configure(enabled=bool(b.get('enabled')),activation=bool(b.get('activation')),hours=hours)
+            if isinstance(body, dict) and isinstance(body.get('enabled'), bool):
+                c.scheduler.configure(enabled=body['enabled'])
+            elif isinstance(body, dict) and isinstance(order := body.get('order'), list):
+                current = c.scheduler.layout()
+                if body.get('expected') != current:
+                    return jsonify(error='The project order changed. Try the move again.', queue=c.scheduler.view()), 409
+                if (any(key is not None and not isinstance(key, str) for key in order)
+                        or len(order) != len(current) or set(order) != set(current)):
+                    raise ValueError('Invalid project order')
+                c.scheduler.configure(project_order=order)
             else:
-                ident=b['project'];c.store.get(ident)
-                if b.get('action')=='remove':c.store.execute('DELETE FROM queue_entries WHERE project=?',(ident,))
-                else:
-                    model=b.get('model','gpt-6.2-sol');validate_model(model,'max')
-                    remaining=int(b.get('remaining',1));priority=int(b.get('priority',0))
-                    if not 0<=remaining<=1000:raise ValueError('Invalid session count')
-                    old=c.store.rows('SELECT next_round FROM queue_entries WHERE project=?',(ident,))
-                    frontier=min((e['next_round'] for e in c.scheduler.entries() if e['remaining']>0),default=0)
-                    c.store.execute('INSERT OR REPLACE INTO queue_entries VALUES (?,?,?,?,?,?)',
-                        (ident,priority,model,remaining,old[0]['next_round'] if old else frontier,int(bool(b.get('enabled',True)))))
-        return jsonify(ok=True)
+                raise ValueError('Invalid queue update')
+            return jsonify(c.scheduler.view())
 
     @app.get('/old-projects')
     def old_projects():
@@ -368,7 +339,8 @@ def make_app(controller=None):
                 selected=body.get('account') or p.get('selected_account') or p.get('account') or c.store.settings()['account']
                 if selected not in c.store.settings().get('accounts',{}):
                     raise ValueError('Choose a signed-in account')
-                if p['state']=='paused' and p.get('deadline',0)>time.time() and selected!=p.get('account'):
+                if (p['state']=='paused' and p.get('deadline',0)>time.time()
+                        and selected!=p.get('account') and selected!=p.get('selected_account')):
                     raise ValueError('Finish this session before switching its account')
                 previous=p.get('selected_account') or p.get('account') or c.store.settings()['account']
                 if selected!=previous:
@@ -389,8 +361,11 @@ def make_app(controller=None):
                 p=c.store.get(ident)
                 if p['state'] in ('running','starting','finishing') or (p['state']=='paused' and p.get('deadline',0)>time.time()):
                     raise ValueError('Pause or end the active session before hiding this project')
+                if body.get('hidden'):
+                    c.scheduler.hold(ident)
                 p['hidden']=bool(body.get('hidden'))
                 c.store.save(p)
+                c.scheduler.configure(project_order=c.scheduler.layout())
         else:
             abort(404)
         return jsonify(ok=True)

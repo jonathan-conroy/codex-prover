@@ -36,23 +36,39 @@ def test_context_renewal_and_count_once(c):
     assert ids[0]==ids[1] and ids[2]!=ids[1]
     assert (c.workspace(p)/'HUMAN_GUIDANCE.md').exists()
 
-def test_queue_count_atomic_and_history_retained(c):
-    p=c.create('Q','P');p.update(queue_run_id='run',session='s')
-    c.store.execute('INSERT INTO queue_entries VALUES (?,0,?,2,0,1)',(p['id'],'gpt-6.2-sol'))
-    c.store.execute("INSERT INTO queue_runs(id,project,account,state,created) VALUES (?,?,?,'reserved',?)",('run',p['id'],'a',time.time()))
-    c.scheduler.count_run(p);c.scheduler.count_run(p)
-    e=c.scheduler.entries()[0];assert e['remaining']==1 and e['next_round']==1
-    c.store.execute('DELETE FROM queue_entries');assert c.scheduler.view()['history'][0]['sessions_run']==1
+def test_queue_migration_and_history_retained(c):
+    queued, held, exhausted = (c.create(name, 'P') for name in ('Queued', 'Held', 'Exhausted'))
+    for priority, (p, remaining, enabled) in enumerate(((queued, 2, 1), (held, 2, 0), (exhausted, 0, 1))):
+        c.store.execute('INSERT INTO queue_entries VALUES (?,?,?,?,0,?)',
+                        (p['id'], priority, 'gpt-6.2-sol', remaining, enabled))
+    config = c.scheduler.config()
+    config.pop('project_order')
+    c.store.execute('UPDATE scheduler_config SET data=? WHERE id=1', (json.dumps(config),))
+    queued.update(queue_run_id='run', session='s')
+    c.store.execute("INSERT INTO queue_runs(id,project,account,state,created) VALUES (?,?,?,'reserved',?)",
+                    ('run', queued['id'], 'a', time.time()))
+    c.scheduler.count_run(queued)
+    c.scheduler.count_run(queued)
+
+    restarted = Controller(Store(c.store.root), connect=False).scheduler
+    assert restarted.layout()[:2] == [queued['id'], None]
+    assert restarted.history()[0]['sessions_run'] == 1
+    restarted.hold(queued['id'])
+    assert restarted.layout()[0] is None
+    assert restarted.history()[0]['sessions_run'] == 1
+
 
 def test_forecast_ratio_and_external_usage(c):
-    now=time.time();s=c.store.settings();s['limits']={a:{'remaining':20,'resetsAt':now+4*3600,'observed':now,'fresh':True} for a in ['a','b']};c.store.save_settings(s)
+    now = time.time()
+    limit = {'remaining':30, 'resetsAt':now+4*3600, 'observed':now, 'fresh':True}
     c.scheduler.configure(multipliers={'a':2,'b':1})
-    for i in range(3):
-        p=c.create(str(i),'P');c.store.execute('INSERT INTO queue_entries VALUES (?,?,?,1,0,1)',(p['id'],i,'gpt-6.2-astra'))
-    assert c.scheduler.forecast('a',now)['due']
-    assert not c.scheduler.forecast('b',now)['due']
-    for at,remaining in [(now-3600,50),(now,20)]:c.store.execute('INSERT INTO allowance_observations VALUES (?,?,?,?,0)',('a',at,remaining,now+14400))
-    assert not c.scheduler.forecast('a',now)['due']
+    assert c.scheduler.forecast('a', limit, [], 3, 3, now)['due']
+    assert not c.scheduler.forecast('b', limit, [], 3, 3, now)['due']
+    for at, remaining in [(now-3600,50),(now,30)]:
+        c.store.execute('INSERT INTO allowance_observations VALUES (?,?,?,?,0)', ('a', at, remaining, limit['resetsAt']))
+    assert not c.scheduler.forecast('a', limit, [], 3, 3, now)['due']
+    assert c.scheduler.forecast('b', limit, [], 3, 1, now)['due']
+
 
 def test_model_update_before_activation(c):
     r=Native();c.rpc=lambda *a:r;c.refresh_limits=lambda *a:None
@@ -74,21 +90,46 @@ def test_activation_check_survives_restart(c):
     other=Controller(Store(c.store.root),connect=False);other.scheduler.activation('a',now)
     assert json.loads(c.store.rows('SELECT data FROM activation_checks')[0]['data'])['state']=='verified'
 
-def test_rounds_across_accounts_and_quota_failure_count(c):
-    now=time.time();s=c.store.settings();s['limits']={a:{'remaining':90,'resetsAt':now+3600,'observed':now,'fresh':True} for a in ['a','b']};c.store.save_settings(s)
-    c.scheduler.memory_room=lambda:True
-    c.scheduler.activation=lambda *a:None
-    c.scheduler.reconcile=lambda:None
-    projects=[c.create(str(i),'P') for i in range(3)]
-    for i,p in enumerate(projects):c.store.execute('INSERT INTO queue_entries VALUES (?,?,?,2,0,1)',(p['id'],i,'gpt-6.2-sol'))
-    admitted=[]
-    def start(pid,rid,queue_run_id=None):
-        p=c.store.get(pid);p.update(state='running',account='a' if not admitted else 'b',session=rid,queue_run_id=rid)
-        c.store.save(p);c.scheduler.count_run(p);admitted.append(pid)
-    c.start=start;c.scheduler.tick()
-    assert admitted==[p['id'] for p in projects[:2]]
-    assert c.scheduler.entries()[0]['project']==projects[2]['id']
-    assert sum(r['sessions_run'] for r in c.scheduler.view()['history'])==2
+def test_shared_rotation_and_global_three_project_cap(c):
+    now = time.time()
+    settings = c.store.settings()
+    settings['limits'] = {account: {'remaining':18, 'resetsAt':now+duration*3600, 'observed':now, 'fresh':True}
+                          for account,duration in [('a',1),('b',1.2)]}
+    c.store.save_settings(settings)
+    c.scheduler.memory_room = lambda: True
+    manual = c.create('Manual', 'P')
+    manual.update(state='running', account='b')
+    c.store.save(manual)
+    projects = [c.create(str(i), 'P')['id'] for i in range(4)]
+    c.scheduler.configure(project_order=[*projects, None])
+    admitted = []
+
+    def start(ident, request_id, queue_run_id, queue_reset):
+        p = c.store.get(ident)
+        run = c.store.rows('SELECT * FROM queue_runs WHERE id=?', (queue_run_id,))[0]
+        p.update(state='running', account=run['account'], session=request_id, queue_run_id=queue_run_id)
+        c.store.save(p)
+        c.scheduler.count_run(p)
+        admitted.append((ident, run['account']))
+
+    c.start = start
+    c.scheduler.dispatch(now)
+    assert admitted == [(projects[0], 'a'), (projects[1], 'a')]
+    c.scheduler.dispatch(now)
+    assert len(admitted) == 2
+    # The first project becomes ready again, but the rotation moves on to the third.
+    first = c.store.get(projects[0])
+    first.update(state='paused', deadline=now-1)
+    c.store.save(first)
+    settings['limits']['a']['remaining'] = 0
+    c.store.save_settings(settings)
+    other = Controller(Store(c.store.root), connect=False)
+    other.start = start
+    other.scheduler.memory_room = lambda: True
+    other.scheduler.dispatch(now)
+    assert admitted[-1] == (projects[2], 'b')
+    assert sum(row['sessions_run'] for row in other.scheduler.history()) == 3
+
 
 def test_quota_completion_settles_and_keeps_context_count(c):
     p=c.create('Quota','P');p.update(thread='lead',account='a',state='running',session='s',pending_context_session='s',lead_context_sessions=1)
@@ -100,24 +141,64 @@ def test_quota_completion_settles_and_keeps_context_count(c):
     c.event('a','turn/completed',{'threadId':'lead','turn':{'id':'t','status':'failed','error':{'codexErrorInfo':'usageLimitExceeded'}}})
     saved=c.store.get(p['id']);assert saved['state']=='paused' and saved['lead_context_sessions']==2
 
-def test_single_save_reorders_and_preserves_rounds_and_history(c):
+def test_home_queue_saves_layout_with_csrf_and_checks_stale_edits(c):
     from server import make_app
-    p=c.create('First','P');q=c.create('Second','Q')
-    c.store.execute('INSERT INTO queue_entries VALUES (?,0,?,3,2,0)',(p['id'],'gpt-6.2-sol'))
-    baseline=c.scheduler.entries()
-    client=make_app(c).test_client();client.get('/queue')
-    with client.session_transaction() as session:token=session['csrf']
-    body={'action':'save','expected':baseline,'entries':[{'project':q['id'],'model':'gpt-6.2-astra','remaining':2},{'project':p['id'],'model':'gpt-6.2-sol','remaining':4}],'config':{'enabled':True,'activation':False,'hours':5}}
-    assert client.post('/api/queue',json=body).status_code==403
-    assert client.post('/api/queue',json=body,headers={'X-CSRF-Token':token}).status_code==200
-    rows=c.store.rows('SELECT * FROM queue_entries ORDER BY priority')
-    assert [r['project'] for r in rows]==[q['id'],p['id']]
-    assert rows[1]['next_round']==2 and rows[1]['enabled']==0
-    # A stale page must not undo a session's decrement or a manual pause.
-    config=c.scheduler.config()
-    assert client.post('/api/queue',json=body,headers={'X-CSRF-Token':token}).status_code==400
-    assert c.scheduler.config()==config
-    assert c.store.rows('SELECT * FROM queue_entries ORDER BY priority')==rows
+
+    first = c.create('First','P')['id']
+    second = c.create('Second','P')['id']
+    client = make_app(c).test_client()
+    assert client.get('/queue').location == '/'
+    assert b'Enable queue' in client.get('/').data
+    with client.session_transaction() as session:
+        headers = {'X-CSRF-Token': session['csrf']}
+    path = '/api/queue'
+    expected = [None, first, second]
+    body = {'order': [second, None, first], 'expected': expected}
+    assert client.post(path,json=body).status_code == 403
+    assert client.post(path,json=body,headers=headers).json['order'] == body['order']
+    assert client.post(path,json=body,headers=headers).status_code == 409
+    assert client.post(path,json={'enabled':False},headers=headers).json['order'] == body['order']
+    assert client.get(path).json['enabled'] is False
+    assert client.post('/api/projects/'+second+'/hide',json={'hidden':True},headers=headers).status_code == 200
+    assert client.post('/api/projects/'+second+'/hide',json={'hidden':False},headers=headers).status_code == 200
+    assert client.get(path).json['order'] == expected
+
+
+def test_queued_astra_settings_are_scoped_to_the_session(c):
+    import tomllib
+
+    native = Native()
+    c.rpc = lambda *args: native
+    reset = time.time()+7200
+    c.refresh_limits = lambda account: {'resetsAt':reset, 'fresh':True, 'remaining':12}
+    p = c.create('Project', 'P', hours=1, helpers=1, account='a')
+    ident = p['id']
+    c.store.execute("INSERT INTO queue_runs(id,project,account,request_id,state,created) VALUES (?,?,?,?,'reserved',?)",
+                    ('queue',ident,'b','queue',time.time()))
+    with pytest.raises(ValueError, match='allowance changed'):
+        c.start(ident, 'queue', queue_run_id='queue', queue_reset=reset-3600)
+    queued = c.start(ident, 'queue', queue_run_id='queue', queue_reset=reset)
+    assert queued['account'] == 'b' and queued['selected_account'] == 'a'
+    assert queued['deadline'] == reset and queued['hours'] == 1 and queued['helpers'] == 1
+    assert queued['model'] == 'gpt-6.2-sol'
+    params = next(params for method, params in native.calls if method == 'thread/start')
+    assert params['model'] == 'gpt-6.2-astra'
+    assert params['config']['agents.max_concurrent_threads_per_session'] == 3
+
+    def check_roles(expected):
+        folder = c.workspace(p)/'.codex/agents'
+        for filename in ('math_helper.toml','math_referee.toml'):
+            assert tomllib.loads((folder/filename).read_text())['model'] == expected
+
+    check_roles('gpt-6.2-astra')
+    c.pause(ident)
+    c.resume(ident, 'queued-resume')
+    check_roles('gpt-6.2-astra')
+    c.pause(ident)
+    manual = c.start(ident, 'manual')
+    assert manual['account'] == 'a' and manual['deadline']-manual['started'] == 3600
+    check_roles('gpt-6.2-sol')
+
 
 def test_model_migration_preserves_historical_records(c):
     p=c.create('Migration','P');p['model']='gpt-6-astra';c.store.save(p)
@@ -127,7 +208,7 @@ def test_model_migration_preserves_historical_records(c):
     role=c.workspace(p)/'.codex/agents/math_helper.toml';role.write_text('model = "gpt-6.1-sol"\n')
     c.store.upgrade_model_defaults();c.store.upgrade_model_defaults()
     assert c.store.get(p['id'])['model']=='gpt-6.2-astra'
-    assert c.scheduler.entries()[0]['model']=='gpt-6.2-sol'
+    assert c.store.rows('SELECT model FROM queue_entries')[0]['model']=='gpt-6.2-sol'
     assert 'gpt-6.2-sol' in role.read_text()
     assert c.store.rows("SELECT data FROM sessions WHERE id='old'")[0]['data']==historical
 

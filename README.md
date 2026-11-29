@@ -106,7 +106,7 @@ Codex workspace permissions. Use a trusted machine or a dedicated OS account.
 ## Research workflow
 
 1. Create a draft with the exact target and any reference files. Nothing runs
-   until you click **Start session**.
+   until you click **Start session** or place the draft in the enabled queue.
 2. Choose the lead model, account, helper count, and duration. Defaults are Sol
    Max, three helpers, and five hours. Multiple projects may run at once, with
    no application limit on the project count. Helper limits apply per project;
@@ -116,9 +116,17 @@ Codex workspace permissions. Use a trusted machine or a dedicated OS account.
    loaded lead without starting an idle turn.
 4. **Pause** or the session deadline prevents further autonomous turns. Current
    work finishes and saves its results, so stopping can overrun the deadline.
-   Resume is explicit. Account usage resetting never automatically resumes work.
+   Resume is explicit. The queue starts separate timed sessions before resets.
 5. A claimed solution gets an independent review of a frozen candidate, then
    final corrections. Partial progress remains available between sessions.
+
+Drag a project above the divider on the home page to put it in the queue. The
+divider can also move, and the drag handles accept the up and down arrow keys.
+With **Enable queue** on, the scheduler rotates through eligible projects as
+each account's weekly reset approaches. It counts manual projects toward its
+three-project limit. Queued sessions use Astra 6.2 Max for the lead, helpers,
+and referee and run for up to five hours or until the reset, whichever comes
+first. Pausing a project manually moves it below the divider.
 
 **Download LaTeX** downloads a ZIP of `manuscript/`, including its inputs and
 assets. PDF compilation is a separate bounded process: errors do not block

@@ -1,4 +1,5 @@
-<div class="prow{% if p.get('hidden') %} is-archived{% endif %}"><a class="pt" href="/projects/{{p.id}}">{{p.title}}</a>
+<div class="prow{% if p.get('hidden') %} is-archived{% endif %}"{% if not p.get('hidden') %} data-sort-item="{{p.id}}"{% endif %}>
+{% if not p.get('hidden') %}<button class="sort-grip" type="button" aria-label="Move {{p.title}}" title="Drag or use the arrow keys"><span></span></button>{% endif %}<a class="pt" href="/projects/{{p.id}}">{{p.title}}</a>
 {% set status=p.get('research_status','open') %}
 {% set status_labels={'open':'Open','in_review':'In review','partial':'Partial','resolved':'Resolved'} %}
 {% set status_icons={'open':'status-open','in_review':'status-in-review','partial':'status-in-review','resolved':'status-resolved'} %}
