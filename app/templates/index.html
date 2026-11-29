@@ -17,7 +17,7 @@
       <span class="queue-switch-track" aria-hidden="true"></span>Enable queue</label>
     <div class="queue-help">
       <button type="button" id="queue-help-button" aria-label="About the queue" aria-describedby="queue-help-text">?</button>
-      <span id="queue-help-text" class="queue-tooltip" role="tooltip">When an account nears its weekly reset, the queue runs projects above the line in rotation with Astra 6.2 Max. The queue fills up to three slots, counting manual sessions.</span>
+      <span id="queue-help-text" class="queue-tooltip" role="tooltip">When an account nears its weekly reset, the queue runs projects above the line with Astra 6.2 Max. Up to three projects run at a time.</span>
     </div>
   </div>
   <span class="home-queue-status" id="home-queue-status" aria-live="polite"></span>
@@ -26,6 +26,7 @@
   {% for item in queue.order %}
   {% if item is none %}
   <div class="queue-divider" data-sort-item="" role="separator" aria-label="Queue boundary">
+    <span class="queue-divider-label">Queued above</span>
     <span class="queue-divider-rule"></span>
   </div>
   {% else %}
