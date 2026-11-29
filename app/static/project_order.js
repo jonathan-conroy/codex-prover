@@ -1,6 +1,8 @@
 (() => {
   const list = document.getElementById('plist');
   const toggle = document.getElementById('enable-queue');
+  const helpButton = document.getElementById('queue-help-button');
+  const help = helpButton.closest('.queue-help');
   const status = document.getElementById('home-queue-status');
   const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
   const items = () => [...list.querySelectorAll('[data-sort-item]')];
@@ -8,7 +10,7 @@
   const order = () => items().map(key);
   const same = (a, b) => a.length === b.length && a.every((value, i) => value === b[i]);
   let saved = JSON.parse(document.getElementById('home-queue-state').textContent);
-  let drag, saving = false, revision = 0;
+  let pending, drag, suppressClick = false, saving = false, revision = 0;
 
   function renderStatus() {
     const queued = order().indexOf(null);
@@ -35,13 +37,13 @@
   }
 
   async function refresh(force = false) {
-    if (drag || saving) return;
+    if (pending || drag || saving) return;
     const requested = revision;
     try {
       const response = await fetch('/api/queue', { cache: 'no-store' });
       if (!response.ok) return;
       const next = await response.json();
-      if (!drag && !saving && revision === requested && !apply(next) && force) location.reload();
+      if (!pending && !drag && !saving && revision === requested && !apply(next) && force) location.reload();
     } catch {
       // A polling failure leaves the last known order on screen.
     }
@@ -107,7 +109,7 @@
     list.classList.remove('is-sorting');
     toggle.disabled = false;
     if (list.hasPointerCapture(pointerId)) list.releasePointerCapture(pointerId);
-    handle.focus({ preventScroll: true });
+    handle?.focus({ preventScroll: true });
     if (!commit) apply(saved);
     else if (!same(order(), saved.order)) save({ order: order(), expected: saved.order });
   }
@@ -117,11 +119,9 @@
     save({ enabled: toggle.checked });
   });
 
-  list.addEventListener('pointerdown', event => {
-    const handle = event.target.closest('.sort-grip');
-    if (!handle || event.button !== 0 || !event.isPrimary || drag || saving) return;
-    event.preventDefault();
-    const row = handle.closest('[data-sort-item]');
+  function liftRow(event) {
+    const { row, handle, y } = pending;
+    pending = null;
     const rect = row.getBoundingClientRect();
     const ghost = row.cloneNode(true);
     ghost.classList.add('project-lift');
@@ -134,25 +134,52 @@
     list.classList.add('is-sorting');
     toggle.disabled = true;
     list.setPointerCapture(event.pointerId);
-    drag = { row, ghost, handle, pointerId: event.pointerId, y: event.clientY, offset: event.clientY - rect.top };
+    suppressClick = true;
+    drag = { row, ghost, handle, pointerId: event.pointerId, y: event.clientY, offset: y - rect.top };
     drag.frame = requestAnimationFrame(trackDrag);
+  }
+
+  list.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || !event.isPrimary || drag) return;
+    suppressClick = false;
+    if (saving) return;
+    const row = event.target.closest('.prow[data-sort-item]');
+    const handle = event.target.closest('.sort-grip');
+    if (!row || (!handle && (event.pointerType === 'touch' || event.target.closest('button')))) return;
+    pending = { row, handle, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
   });
 
-  list.addEventListener('pointermove', event => {
+  list.addEventListener('dragstart', event => {
+    // A project link is a row drag target rather than a native URL drag.
+    if (event.target.closest('.prow[data-sort-item]')) event.preventDefault();
+  });
+  list.addEventListener('click', event => {
+    if (!suppressClick || event.detail === 0) return;
+    suppressClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }, true);
+
+  window.addEventListener('pointermove', event => {
+    if (pending?.pointerId === event.pointerId
+        && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) >= 6) liftRow(event);
     if (drag?.pointerId === event.pointerId) drag.y = event.clientY;
   });
-  list.addEventListener('pointerup', event => {
+  window.addEventListener('pointerup', event => {
+    if (pending?.pointerId === event.pointerId) pending = null;
     if (drag?.pointerId !== event.pointerId) return;
     drag.y = event.clientY;
     cancelAnimationFrame(drag.frame);
     trackDrag();
     endDrag(true);
   });
-  for (const type of ['pointercancel', 'lostpointercapture']) {
-    list.addEventListener(type, event => {
-      if (drag?.pointerId === event.pointerId) endDrag(false);
-    });
-  }
+  window.addEventListener('pointercancel', event => {
+    if (pending?.pointerId === event.pointerId) pending = null;
+    if (drag?.pointerId === event.pointerId) endDrag(false);
+  });
+  list.addEventListener('lostpointercapture', event => {
+    if (event.target === list && drag?.pointerId === event.pointerId) endDrag(false);
+  });
 
   list.addEventListener('keydown', event => {
     const handle = event.target.closest('.sort-grip');
@@ -167,8 +194,18 @@
     handle.focus({ preventScroll: true });
     save({ order: order(), expected: saved.order });
   });
+  helpButton.addEventListener('click', () => {
+    help.classList.remove('tooltip-dismissed');
+    helpButton.focus();
+  });
+  for (const event of ['pointerenter', 'focusin']) {
+    help.addEventListener(event, () => help.classList.remove('tooltip-dismissed'));
+  }
   document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && drag) endDrag(false);
+    if (event.key !== 'Escape') return;
+    pending = null;
+    if (drag) endDrag(false);
+    if (help.matches(':hover, :focus-within')) help.classList.add('tooltip-dismissed');
   });
 
   renderStatus();

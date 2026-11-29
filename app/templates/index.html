@@ -12,8 +12,14 @@
 </div></div></header>
 <div class="wrap">
 <div class="home-queue">
-  <label class="queue-switch"><input type="checkbox" id="enable-queue" role="switch" {% if queue.enabled %}checked{% endif %}>
-    <span class="queue-switch-track" aria-hidden="true"></span>Enable queue</label>
+  <div class="queue-controls">
+    <label class="queue-switch"><input type="checkbox" id="enable-queue" role="switch" {% if queue.enabled %}checked{% endif %}>
+      <span class="queue-switch-track" aria-hidden="true"></span>Enable queue</label>
+    <div class="queue-help">
+      <button type="button" id="queue-help-button" aria-label="About the queue" aria-describedby="queue-help-text">?</button>
+      <span id="queue-help-text" class="queue-tooltip" role="tooltip">When an account nears its weekly reset, the queue runs projects above the line in rotation with Astra 6.2 Max. The queue fills up to three slots, counting manual sessions.</span>
+    </div>
+  </div>
   <span class="home-queue-status" id="home-queue-status" aria-live="polite"></span>
 </div>
 <div class="plist" id="plist">
