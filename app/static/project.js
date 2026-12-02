@@ -65,7 +65,7 @@ function syncSettings(d){
   const p=d.project,s=d.settings,active=['running','starting','finishing'].includes(p.state),paused=p.state==='paused'&&p.deadline>d.now;
   let note='Changes apply to the next session.';
   if(active)note='Pause the session to change these.';
-  else if(paused)note=p.queue_run_id?'This queued session uses its scheduled models. Changes apply to your next manual session.':'Models and helper count apply when you resume. Session length applies next session. End the session to switch accounts.';
+  else if(paused)note=p.queue_run_id?'This queued session keeps its models and helper count. Changes apply to future sessions.':'Models and helper count apply when you resume. Session length applies next session. End the session to switch accounts.';
   byId('settings-note').textContent=note;
   for(const id of ['account','model','subagent_model','hours','helpers','lead_refresh_every','fresh_lead_next'])byId(id).disabled=active||(id==='account'&&paused);
   byId('save-settings').disabled=active;

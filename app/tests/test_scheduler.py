@@ -171,7 +171,7 @@ def test_queued_astra_settings_are_scoped_to_the_session(c):
     c.rpc = lambda *args: native
     reset = time.time()+7200
     c.refresh_limits = lambda account: {'resetsAt':reset, 'fresh':True, 'remaining':12}
-    p = c.create('Project', 'P', hours=1, helpers=1, account='a')
+    p = c.create('Project', 'P', hours=1, helpers=8, account='a')
     ident = p['id']
     c.store.execute("INSERT INTO queue_runs(id,project,account,request_id,state,created) VALUES (?,?,?,?,'reserved',?)",
                     ('queue',ident,'b','queue',time.time()))
@@ -179,11 +179,11 @@ def test_queued_astra_settings_are_scoped_to_the_session(c):
         c.start(ident, 'queue', queue_run_id='queue', queue_reset=reset-3600)
     queued = c.start(ident, 'queue', queue_run_id='queue', queue_reset=reset)
     assert queued['account'] == 'b' and queued['selected_account'] == 'a'
-    assert queued['deadline'] == reset and queued['hours'] == 1 and queued['helpers'] == 1
+    assert queued['deadline'] == reset and queued['hours'] == 1 and queued['helpers'] == 8
     assert queued['model'] == 'gpt-6.2-sol'
     params = next(params for method, params in native.calls if method == 'thread/start')
     assert params['model'] == 'gpt-6.2-astra'
-    assert params['config']['agents.max_concurrent_threads_per_session'] == 3
+    assert params['config']['agents.max_concurrent_threads_per_session'] == 8
 
     def check_roles(expected):
         folder = c.workspace(p)/'.codex/agents'
@@ -350,6 +350,52 @@ def test_project_subagent_choice_on_create_and_paused_settings(c):
     check_models(astra, sol)
     assert any(method == 'thread/inject_items' and 'spawn fresh helpers' in str(args)
                for method,args in native.calls)
+
+
+def test_helper_limit_takes_effect_on_start_and_resume(c):
+    from server import make_app
+
+    class ReloadableNative(Native):
+        status = 'idle'
+
+        def call(self, method, params=None):
+            result = super().call(method, params)
+            if method == 'thread/read':
+                return {'thread': {'status': {'type': self.status}}}
+            if method == 'thread/unsubscribe':
+                self.status = 'notLoaded'
+            if method == 'thread/goal/get':
+                return {'goal': {'objective': 'Keep the original target. Use up to three helpers when useful.'}}
+            return result
+
+    native = ReloadableNative()
+    c.rpc = lambda *args: native
+    c.refresh_limits = lambda *args: None
+    client = make_app(c).test_client()
+    assert 'name="helpers" type="number" value="3" min="0" max="20"' in client.get('/new').text
+    with client.session_transaction() as session:
+        csrf = {'X-CSRF-Token': session['csrf']}
+    for helpers in ('21', '-1', '2.5'):
+        assert client.post('/projects', data={'helpers':helpers}, headers=csrf).status_code == 400
+    assert client.post('/projects', data={'helpers':'7'}, headers=csrf).status_code == 302
+    project = c.store.projects()[0]
+    c.start(project['id'], 'start')
+    start = next(args for method,args in native.calls if method == 'thread/start')
+    assert start['config']['agents.max_concurrent_threads_per_session'] == 7
+    c.pause(project['id'])
+    settings = {'model':project['model'], 'hours':5, 'helpers':'20'}
+    url = '/api/projects/'+project['id']+'/settings'
+    assert client.post(url, json=dict(settings,helpers='21'), headers=csrf).status_code == 400
+    assert client.post(url, json=settings, headers=csrf).status_code == 200
+    native.calls.clear()
+    c.resume(project['id'], 'resume')
+    methods = [method for method,args in native.calls]
+    assert methods.index('thread/unsubscribe') < methods.index('thread/resume')
+    resume = next(args for method,args in native.calls if method == 'thread/resume')
+    assert resume['config']['agents.max_concurrent_threads_per_session'] == 20
+    assert any(method == 'thread/inject_items' and '20 concurrent helper threads' in str(args)
+               for method,args in native.calls)
+    assert native.calls[-1][1]['objective'] == 'Keep the original target. Use helpers within the session limit when useful.'
 
 
 def test_batch_followups_wait_for_workers_skip_resolved_and_override_one_session(c):

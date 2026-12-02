@@ -4,6 +4,7 @@ import os
 import re
 import sys
 from config import ROOT, codex_binary
+from ui import DEFAULT_HELPERS
 
 def runtime_command(key):
     if not re.fullmatch(r'[a-z](?:-discussion)?', key):
@@ -23,9 +24,12 @@ def runtime_command(key):
         'cli_auth_credentials_store': 'file', 'features.shell_tool': True,
         'features.apps': False, 'features.plugins': False, 'features.memories': False,
         'features.request_permissions_tool': False, 'skills.bundled.enabled': False,
-        'skills.include_instructions': False, 'agents.max_concurrent_threads_per_session': 3,
+        'skills.include_instructions': False, 'agents.max_concurrent_threads_per_session': DEFAULT_HELPERS,
         'agents.default_subagent_reasoning_effort': 'max',
     }
+    # Release idle research threads promptly when applying a new helper count.
+    if not discussion:
+        overrides['thread_unload_delay_secs'] = 1
     command = [codex_binary(), 'app-server', '--listen', 'unix://' + address]
     for name, value in overrides.items():
         command.extend(['-c', name + '=' + json.dumps(value)])

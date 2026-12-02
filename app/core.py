@@ -15,7 +15,7 @@ from protocol import RPC, RPCRejected
 from activity import build_activity
 from pdf_refs import references
 from snapshot_storage import object_file
-from ui import validate_model, session_control
+from ui import DEFAULT_HELPERS, session_control, validate_helper_count, validate_model
 from config import APP_ROOT, ROOT, RUNTIME_UNIT, runtime_memory_file
 
 ACCOUNTS = {chr(code): str(ROOT / 'accounts' / chr(code)) for code in range(ord('a'), ord('z')+1)}
@@ -364,13 +364,14 @@ class Controller:
                         (turn.get('startedAt') or ended,turn['id'],t['id']))
             self.settle(p['id'])
 
-    def create(self, title, problem, model='gpt-6.2-sol', *, hours=5, helpers=3, account=None,
+    def create(self, title, problem, model='gpt-6.2-sol', *, hours=5, helpers=DEFAULT_HELPERS, account=None,
                subagent_model=RESEARCH_SUBAGENT_MODEL):
         validate_model(model)
         validate_model(subagent_model)
         hours = float(hours)
-        if not 0.01 <= hours <= 168 or not 0 <= int(helpers) <= 3:
-            raise ValueError('Duration must be 0.01–168 hours; helpers 0–3')
+        if not 0.01 <= hours <= 168:
+            raise ValueError('Duration must be 0.01–168 hours')
+        helpers = validate_helper_count(helpers)
         selected = account or self.store.settings()['account']
         if selected not in self.store.settings().get('accounts', {'a':{},'b':{}}):
             raise ValueError('Choose a signed-in account')
@@ -388,7 +389,7 @@ class Controller:
         (w / 'snapshot-candidate').write_text(SNAPSHOT_UTILITY)
         (w / 'snapshot-candidate').chmod(0o700)
         p = {'id': ident, 'title': title or 'Untitled research', 'state': 'draft',
-             'model': model, 'effort': 'max', 'subagent_model': subagent_model, 'hours': hours, 'helpers': int(helpers),
+             'model': model, 'effort': 'max', 'subagent_model': subagent_model, 'hours': hours, 'helpers': helpers,
              'threads': {}, 'created': time.time(), 'reason': '', 'preview': {}, 'snapshots': {},
              'selected_account': selected, 'research_status': 'open'}
         self.store.save(p)
@@ -538,7 +539,7 @@ class Controller:
                 run = self.store.rows('SELECT account FROM queue_runs WHERE id=? AND project=?',
                                       (queue_run_id, ident))[0]
                 account = run['account']
-                session_settings.update(model=QUEUE_MODEL, effort='max', hours=QUEUE_HOURS, helpers=3)
+                session_settings.update(model=QUEUE_MODEL, hours=QUEUE_HOURS)
                 helper_model = referee_model = QUEUE_MODEL
             observation = self.refresh_limits(account)
             self.ensure_usage_allowed(account)
@@ -568,6 +569,18 @@ class Controller:
                 deadline = min(deadline, reset)
                 if deadline <= now:
                     raise ValueError('Queue allowance window ended')
+            tid = p['threads'].get(account)
+            count = self.lead_context_count(p)
+            if self.lead_refresh_checked(p, count) or p.get('lead_context_account', account) != account:
+                tid = None
+            fresh = not tid
+            if tid:
+                prior = self.store.rows(
+                    "SELECT data FROM sessions WHERE project=? AND json_extract(data,'$.lead_thread_id')=? ORDER BY rowid DESC LIMIT 1",
+                    (ident, tid))
+                previous_helpers = json.loads(prior[0]['data']).get('helpers', DEFAULT_HELPERS) if prior else DEFAULT_HELPERS
+                if previous_helpers != session_settings['helpers']:
+                    self.unload_idle_lead(r, tid)
             p.update(state='starting', account=account, deadline=deadline, started=now,
                      last_start=request_id, reason='', session=uuid.uuid4().hex, queue_run_id=queue_run_id)
             p.pop('ended',None)
@@ -579,12 +592,6 @@ class Controller:
             self.store.save(p)
             self.sample_resources(p)
             try:
-                tid = p['threads'].get(account)
-                count = self.lead_context_count(p)
-                fresh = (self.lead_refresh_checked(p, count)
-                         or p.get('lead_context_account', account) != account)
-                if fresh:tid=None
-                fresh=not bool(tid)
                 self.write_research_roles(self.workspace(p), helper_model, referee_model)
                 config = {'agents.enabled': True, 'agents.max_concurrent_threads_per_session': max(1,session_settings['helpers']),
                           'agents.default_subagent_model':helper_model, 'agents.default_subagent_reasoning_effort':'max',
@@ -596,7 +603,7 @@ class Controller:
                 params = {'cwd': str(self.workspace(p)), 'model':model, 'approvalPolicy':'never',
                           'sandbox':'workspace-write', 'config':config, 'developerInstructions':self.prompt('01-')}
                 if tid:
-                    r.call('thread/resume', dict(params, threadId=tid))
+                    r.call('thread/resume', dict(params, threadId=tid, excludeTurns=True))
                     # Explicit resume is authorized and the session deadline is already durable.
                     # Previously paused threads remain paused until activation below.
                     r.call('thread/goal/set', {'threadId':tid, 'status':'paused', 'origin':'automatic'})
@@ -627,6 +634,7 @@ class Controller:
                         "fresh context (fork_turns=\"none\", or fork_context=false); do not resume or send "
                         "follow-ups to older helpers. Reuse useful findings through saved project files. "
                         "Helpers created in this session may be reused across turns and pauses within it. "
+                        f"The limit is {session_settings['helpers']} concurrent helper threads including the referee. "
                         f"Use {helper_model} for research helpers and {referee_model} for the independent referee, "
                         "both at Max reasoning. This supersedes any "
                         "earlier instructions that specified a different helper model."}]}]})
@@ -640,10 +648,7 @@ class Controller:
                     'subagent_model':helper_model, 'helper_model_override':helper_override,
                     'usage_baselines':{t['id']:json.loads(t['usage']) for t in self.store.rows('SELECT * FROM threads WHERE project=?',(ident,)) if t['usage']},
                     'allowance_start':self.store.settings()['limits'].get(account)})))
-                args = {'threadId':tid, 'status':'active', 'origin':'user'}
-                if not r.call('thread/goal/get', {'threadId':tid}).get('goal'):
-                    args['objective'] = self.prompt('02-')
-                r.call('thread/goal/set', args)  # Native activation starts exactly one turn.
+                self.activate_research_goal(r, tid)
                 if reopening_resolved:
                     self.mark_research_partial(p)
             except Exception as e:
@@ -652,6 +657,39 @@ class Controller:
                 self.store.save(p)
                 raise
             return p
+
+    def unload_idle_lead(self, rpc, thread_id):
+        """Reload a saved conversation to apply a changed helper limit."""
+        def status():
+            result = rpc.call('thread/read', {'threadId':thread_id, 'includeTurns':False})
+            return result['thread']['status']['type']
+
+        current = status()
+        if current == 'notLoaded':
+            return
+        if current != 'idle':
+            raise ValueError('Wait for the lead to finish before changing the helper count')
+        rpc.call('thread/unsubscribe', {'threadId':thread_id})
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            if status() == 'notLoaded':
+                return
+            time.sleep(0.1)
+        raise ValueError('Codex is still unloading the idle lead. Close any other view of this thread and retry shortly.')
+
+    def activate_research_goal(self, rpc, thread_id):
+        args = {'threadId':thread_id, 'status':'active', 'origin':'user'}
+        goal = rpc.call('thread/goal/get', {'threadId':thread_id}).get('goal')
+        if not goal:
+            args['objective'] = self.prompt('02-')
+        else:
+            objective = goal.get('objective','')
+            for legacy in ('Use up to three helpers when useful.',
+                           'Use up to three GPT-6.1 Sol Max helpers when useful.'):
+                if legacy in objective:
+                    args['objective'] = objective.replace(legacy, 'Use helpers within the session limit when useful.')
+                    break
+        rpc.call('thread/goal/set', args)
 
     def apply_lead_settings(self,r,tid,p):
         mode={'mode':'default','settings':{'model':p['model'],'reasoning_effort':p['effort']}}
@@ -704,18 +742,26 @@ class Controller:
                 session_settings = dict(record, effort='max')
                 helper_model = record['subagent_model']
                 referee_model = record['referee_model']
+            helper_count = session_settings['helpers']
+            count_changed = record.get('helpers', DEFAULT_HELPERS) != helper_count
+            if count_changed:
+                self.unload_idle_lead(r, p['thread'])
             self.write_research_roles(self.workspace(p), helper_model, referee_model)
             r.call('thread/resume',{'threadId':p['thread'],'model':session_settings['model'],
+                'excludeTurns':True, 'developerInstructions':self.prompt('01-'),
                 'config':{'model_reasoning_effort':session_settings['effort'],'agents.enabled':bool(session_settings['helpers']),
                           'agents.max_concurrent_threads_per_session':max(1,session_settings['helpers']),
                           'agents.default_subagent_model':helper_model,
                           'agents.default_subagent_reasoning_effort':'max'}})
             self.apply_lead_settings(r,p['thread'],session_settings)
-            if (record.get('subagent_model', RESEARCH_SUBAGENT_MODEL) != helper_model or
-                    record.get('referee_model', RESEARCH_SUBAGENT_MODEL) != referee_model):
-                notice = (f"Use {helper_model} for research helpers and {referee_model} for referees, both at Max reasoning. "
-                          "This supersedes earlier instructions about their model. For new assignments, "
-                          "spawn fresh helpers rather than reusing helpers from before this model setting.")
+            model_changed = (record.get('subagent_model', RESEARCH_SUBAGENT_MODEL) != helper_model or
+                             record.get('referee_model', RESEARCH_SUBAGENT_MODEL) != referee_model)
+            if count_changed or model_changed:
+                notice = (f"The limit for this session is {helper_count} concurrent helper threads including the referee. "
+                          f"Use {helper_model} for research helpers and {referee_model} for referees, both at Max reasoning. "
+                          "These settings supersede earlier helper instructions.")
+                if model_changed:
+                    notice += " For new assignments, spawn fresh helpers rather than reusing helpers from before this model setting."
                 r.call('thread/inject_items', {'threadId':p['thread'],'items':[
                     {'type':'message','role':'user','content':[{'type':'input_text','text':notice}]}]})
             self.deliver_guidance(p)
@@ -729,12 +775,12 @@ class Controller:
             p.update(state='running',reason='',last_resume=request_id)
             self.store.save(p)
             if rows:
-                record.update(subagent_model=helper_model, referee_model=referee_model)
+                record.update(helpers=helper_count, subagent_model=helper_model, referee_model=referee_model)
                 record.pop('ended',None);record.pop('allowance_end',None)
                 record.setdefault('events',[]).append({'kind':'resumed','at':now})
                 self.store.execute('UPDATE sessions SET data=? WHERE id=?',(json.dumps(record),p['session']))
             try:
-                r.call('thread/goal/set',{'threadId':p['thread'],'status':'active','origin':'user'})
+                self.activate_research_goal(r, p['thread'])
             except Exception as e:
                 p.update(state='error',reason=str(e));self.store.save(p)
                 raise

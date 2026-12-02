@@ -11,7 +11,7 @@ Flask / Waitress dashboard + controller ── SQLite and project files
     | Unix-socket JSON-RPC                   └── bounded PDF compilation
     |
 Separate Codex app-server services per account
-    ├── research: persistent lead goal + up to 3 native helpers
+    ├── research: persistent lead goal + up to 20 native helpers per project
     └── discussion: separate saved conversation, no goal or helpers
 ```
 

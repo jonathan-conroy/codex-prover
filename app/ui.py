@@ -1,4 +1,7 @@
 """Dashboard choices and measurement presentation; no model calls."""
+DEFAULT_HELPERS = 3
+MAX_HELPERS = 20
+
 MODEL_LABELS = {'gpt-6.2-sol': 'Sol 6.2', 'gpt-6.2-astra': 'Astra 6.2'}
 
 
@@ -36,6 +39,16 @@ def session_control(project, account, now):
             and project.get('account')==account):
         return {'action':'resume','label':'Resume','disabled':False}
     return {'action':'start','label':'Start session','disabled':False}
+
+
+def validate_helper_count(value):
+    try:
+        count = int(str(value))
+    except ValueError:
+        raise ValueError(f'Choose a whole number of helpers from 0 to {MAX_HELPERS}') from None
+    if not 0 <= count <= MAX_HELPERS:
+        raise ValueError(f'Choose a whole number of helpers from 0 to {MAX_HELPERS}')
+    return count
 
 
 def validate_model(model):

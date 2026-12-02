@@ -21,7 +21,7 @@ from werkzeug.utils import secure_filename
 
 from core import Controller, RESEARCH_SUBAGENT_MODEL, ROOT, checked, snapshot
 from config import PORT, RUNTIME_UNIT
-from ui import MODEL_LABELS, validate_model, session_control, work_time
+from ui import DEFAULT_HELPERS, MAX_HELPERS, MODEL_LABELS, session_control, validate_helper_count, validate_model, work_time
 
 
 def rendered(text):
@@ -67,7 +67,7 @@ def make_app(controller=None):
                         'status-in-review','status-open','status-resolved'}:
             raise ValueError('Unknown icon')
         return Markup((Path(__file__).parent/'static/icons'/f'{name}.svg').read_text())
-    app.jinja_env.globals.update(model_labels=MODEL_LABELS,icon=icon)
+    app.jinja_env.globals.update(model_labels=MODEL_LABELS, icon=icon, default_helpers=DEFAULT_HELPERS, max_helpers=MAX_HELPERS)
 
     @app.before_request
     def protect():
@@ -157,7 +157,7 @@ def make_app(controller=None):
     def create():
         p=c.create(request.form.get('title'),request.form.get('problem',''),
             model=request.form.get('model','gpt-6.2-sol'), hours=request.form.get('hours',5),
-            helpers=request.form.get('helpers',3), account=request.form.get('account'),
+            helpers=request.form.get('helpers',DEFAULT_HELPERS), account=request.form.get('account'),
             subagent_model=request.form.get('subagent_model',RESEARCH_SUBAGENT_MODEL))
         for f in request.files.getlist('attachments'):
             name=secure_filename(f.filename or '')
@@ -332,9 +332,10 @@ def make_app(controller=None):
                 p=c.store.get(ident)
                 if p['state'] in ('running','finishing','starting'):
                     raise ValueError('Change model/session settings while paused')
-                hours=float(body['hours']);helpers=int(body['helpers'])
-                if not 0.01<=hours<=168 or not 0<=helpers<=3:
-                    raise ValueError('Invalid duration/helper count')
+                hours=float(body['hours'])
+                if not 0.01<=hours<=168:
+                    raise ValueError('Duration must be 0.01–168 hours')
+                helpers=validate_helper_count(body['helpers'])
                 validate_model(body['model'])
                 subagent_model = body.get('subagent_model', p['subagent_model'])
                 validate_model(subagent_model)

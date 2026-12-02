@@ -109,8 +109,8 @@ Codex workspace permissions. Use a trusted machine or a dedicated OS account.
    until you click **Start session** or place the draft in the enabled queue.
 2. Choose the lead model, account, helper count, and duration. Defaults are Sol
    Max, three helpers, and five hours. Multiple projects may run at once, with
-   no application limit on the project count. Helper limits apply per project;
-   all runtimes share the configured memory ceiling.
+   no application limit on the project count. Choose up to 20 concurrent helpers per project, including the referee.
+   All runtimes share the configured memory ceiling.
 3. Read the developing manuscript/PDF, ask the separate discussion agent
    questions, or queue guidance. **Send now** delivers queued guidance to a
    loaded lead without starting an idle turn.

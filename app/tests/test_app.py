@@ -349,7 +349,9 @@ def test_session_control_and_resume_keep_original_deadline(c):
     assert session_control(dict(p,state='finishing'),'a',time.time())['disabled']
     calls=[]
     class Fake:
-        def call(self,method,args):calls.append((method,args));return {}
+        def call(self,method,args):
+            calls.append((method,args))
+            return {'goal':{'objective':'Test goal'}} if method == 'thread/goal/get' else {}
     c.rpc=lambda *args:Fake()
     c.refresh_limits=lambda *args:None
     c.resume(p['id'],'resume-once')
