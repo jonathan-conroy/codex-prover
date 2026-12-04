@@ -20,6 +20,7 @@ from config import APP_ROOT, ROOT, RUNTIME_UNIT, runtime_memory_file
 
 ACCOUNTS = {chr(code): str(ROOT / 'accounts' / chr(code)) for code in range(ord('a'), ord('z')+1)}
 DISCUSSION_FILE_POLICY_VERSION = 2
+DISCUSSION_MODEL = 'gpt-6.2-astra'
 RESEARCH_SUBAGENT_MODEL = 'gpt-6.2-sol'
 
 
@@ -899,7 +900,7 @@ class Controller:
             key = account + '-discussion'
             tid = p['threads'].get(key)
             existing_thread = bool(tid)
-            params = {'cwd':str(work), 'sandbox':'workspace-write','approvalPolicy':'never','model':'gpt-6.2-sol',
+            params = {'cwd':str(work), 'sandbox':'workspace-write','approvalPolicy':'never','model':DISCUSSION_MODEL,
                       'developerInstructions':self.prompt('10-'), 'config':{'agents.enabled':False,
                       'features.goals':False, 'features.apps':False,'features.plugins':False,
                       'features.shell_tool':True,
@@ -932,8 +933,9 @@ class Controller:
                         'For manuscript citations use [descriptive text](manuscript#label=EXACT_LATEX_LABEL). '
                         'These open the existing manuscript viewer. Do not offer manuscript downloads unless explicitly asked. '
                         'The dashboard converts file links into downloads.\n\n' + text)
-            self.store.execute('INSERT OR IGNORE INTO threads(id,project,kind,model) VALUES (?,?,?,?)',
-                               (tid,ident,'discussion','gpt-6.2-sol'))
+            self.store.execute('INSERT INTO threads(id,project,kind,model) VALUES (?,?,?,?) '
+                               'ON CONFLICT(id) DO UPDATE SET model=excluded.model',
+                               (tid,ident,'discussion',DISCUSSION_MODEL))
             p.setdefault('discussion_views',{})[tid]=str(snap)
             # Persist submission before calling; an uncertain response is never auto-retried.
             self.store.execute('INSERT INTO messages VALUES (?,?,?,?,?,?)',
@@ -941,7 +943,7 @@ class Controller:
             self.store.execute('INSERT OR REPLACE INTO message_files VALUES (?,?)',(request_id,json.dumps(list(files))))
             self.store.save(p)
             result = r.call('turn/start',{'threadId':tid,'input':[{'type':'text','text':text}],
-                          'model':'gpt-6.2-sol','effort':'xhigh','collaborationMode':{'mode':'default','settings':{'model':'gpt-6.2-sol','reasoning_effort':'xhigh'}},'clientUserMessageId':request_id,'cwd':str(work)})
+                          'model':DISCUSSION_MODEL,'effort':'xhigh','collaborationMode':{'mode':'default','settings':{'model':DISCUSSION_MODEL,'reasoning_effort':'xhigh'}},'clientUserMessageId':request_id,'cwd':str(work)})
             p['snapshots'][key] = snap.name
             p.setdefault('discussion_file_policy_versions',{})[tid] = DISCUSSION_FILE_POLICY_VERSION
             self.store.save(p)

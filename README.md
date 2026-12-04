@@ -25,7 +25,7 @@ verification. No API key is needed for the supported ChatGPT sign-in workflow.
   release. Keep a known-working binary rather than upgrading during research.
 - A ChatGPT/Codex account with access to the selected models. For manual sessions, choose Sol 6.2 or Astra 6.2 independently for the lead
   and for subagents (research helpers and referee). Both use Max reasoning and
-  default to Sol. The discussion agent uses Sol at Extra High. These model IDs and efforts may not
+  default to Sol. The discussion agent uses Astra 6.2 at Extra High. These model IDs and efforts may not
   be available to every account. See `app/ui.py`, `app/core.py`, `app/runtime.py`
   and `prompts/` if adapting the model configuration.
 - Around 4 GiB RAM is a reasonable starting point. The default shared research

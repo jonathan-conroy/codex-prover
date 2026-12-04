@@ -473,7 +473,7 @@ def test_project_account_switch_records_a_single_timeline_event(c):
     assert changes[0]['from']=='a' and changes[0]['to']=='b'
 
 
-def test_discussion_uses_sol_extra_high_on_new_and_resumed_threads(c):
+def test_discussion_uses_astra_extra_high_on_new_and_resumed_threads(c):
     p=c.create('Discussion effort','P')
     calls=[]
     class Fake:
@@ -485,15 +485,20 @@ def test_discussion_uses_sol_extra_high_on_new_and_resumed_threads(c):
     c.refresh_limits=lambda account:None
     c.rpc=lambda account,discussion=False:Fake()
     c.discuss(p['id'],'First question','first-request')
+    c.store.execute("UPDATE threads SET model='gpt-6.2-sol' WHERE id='discussion-thread'")
     c.discuss(p['id'],'Second question','second-request')
+    assert c.store.rows("SELECT model FROM threads WHERE id='discussion-thread'")[0]['model']=='gpt-6.2-astra'
     for method,args in calls:
         if method in ('thread/start','thread/resume'):
-            assert args['model']=='gpt-6.2-sol'
+            assert args['model']=='gpt-6.2-astra'
             assert args['config']['model_reasoning_effort']=='xhigh'
             assert args['config']['features.shell_tool'] is True
             assert args['sandbox']=='workspace-write'
             assert args['cwd'].endswith('/discussion-work')
         if method=='turn/start':
+            assert args['threadId']=='discussion-thread'
+            assert args['model']=='gpt-6.2-astra'
+            assert args['collaborationMode']['settings']=={'model':'gpt-6.2-astra','reasoning_effort':'xhigh'}
             assert args['effort']=='xhigh'
             assert args['cwd'].endswith('/discussion-work')
     assert sum(method=='thread/start' for method,_ in calls)==1
