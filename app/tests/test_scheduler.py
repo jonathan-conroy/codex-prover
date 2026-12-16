@@ -90,6 +90,76 @@ def test_activation_check_survives_restart(c):
     other=Controller(Store(c.store.root),connect=False);other.scheduler.activation('a',now)
     assert json.loads(c.store.rows('SELECT data FROM activation_checks')[0]['data'])['state']=='verified'
 
+def activation_reading(c, observed, reset):
+    settings = c.store.settings()
+    settings['limits']['a'] = {'fresh': True, 'remaining': 100, 'observed': observed, 'resetsAt': reset}
+    c.store.save_settings(settings)
+
+
+@pytest.mark.parametrize('shift', [-301, 301])
+def test_unexpected_reset_uses_first_post_ping_reading(c, shift):
+    now = time.time()
+    expected = now + 500000
+    native = Native()
+    c.rpc = lambda account: native
+    c.scheduler.configure(activation=True)
+    c.scheduler.save_activation('a', {'state':'verified', 'reset':now-104800, 'next_reset':expected})
+    activation_reading(c, now, expected + 300)
+    c.scheduler.activation('a', now)
+    assert not native.calls
+    activation_reading(c, now, expected + shift)
+    c.scheduler.activation('a', now)
+    assert [method for method, _ in native.calls] == ['thread/start', 'turn/start']
+
+    # Recover the outstanding ping after a restart, while the cached reading is still old.
+    other = Controller(Store(c.store.root), connect=False)
+    class Completed:
+        def call(self, method, args):
+            assert method == 'thread/turns/list'
+            return {'data':[{'status':'completed', 'completedAt':now+2}]}
+    other.rpc = lambda account: Completed()
+    anchor = expected + shift + 700
+    other.refresh_limits = lambda account: {'fresh':True, 'observed':now+60, 'resetsAt':anchor}
+    other.scheduler.activation('a', now+60)
+    data = json.loads(c.store.rows('SELECT data FROM activation_checks')[0]['data'])
+    assert data['next_reset'] == anchor and data['state'] == 'check_due'
+    activation_reading(other, now+3700, anchor+1)
+    other.scheduler.activation('a', now+3700)
+    assert json.loads(c.store.rows('SELECT data FROM activation_checks')[0]['data'])['state'] == 'verified'
+
+
+def test_reset_sliding_during_cooldown_is_rechecked(c):
+    now = time.time()
+    native = Native()
+    c.rpc = lambda account: native
+    c.scheduler.configure(activation=True)
+    c.scheduler.save_activation('a', {'state':'check_due', 'reset':now-60, 'next_reset':now+604800,
+                                      'submitted':now, 'completed':now+2, 'verify_due_at':now+3602})
+    activation_reading(c, now+3500, now+604800+3500)
+    c.scheduler.activation('a', now+3500)
+    assert not native.calls
+    activation_reading(c, now+3700, now+604800+3700)
+    c.scheduler.activation('a', now+3700)
+    assert [method for method, _ in native.calls] == ['thread/start', 'turn/start']
+
+
+def test_normal_activation_grace_and_cooldown_after_uncertain_submission(c):
+    now = time.time()
+    native = Native()
+    c.rpc = lambda account: native
+    c.scheduler.configure(activation=True)
+    c.scheduler.save_activation('a', {'state':'waiting', 'reset':now})
+    activation_reading(c, now, now+604800)
+    c.scheduler.activation('a', now+30)
+    assert not native.calls
+    c.scheduler.activation('a', now+61)
+    activation_reading(c, now+700, now+604800+700)
+    c.scheduler.activation('a', now+700)
+    activation_reading(c, now+1800, now+604800+1800)
+    c.scheduler.activation('a', now+1800)
+    assert sum(method == 'turn/start' for method, _ in native.calls) == 1
+
+
 def test_shared_rotation_and_global_three_project_cap(c):
     now = time.time()
     settings = c.store.settings()

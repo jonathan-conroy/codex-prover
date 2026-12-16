@@ -291,33 +291,101 @@ class Scheduler:
                 except Exception:continue
             if p['state'] not in BUSY:
                 self.store.execute('UPDATE queue_runs SET state=?,ended=?,reason=? WHERE id=?',('ended' if p['state'] in ('paused','finished') else 'attention',p.get('ended',time.time()),p.get('reason'),run['id']))
-    def save_activation(self,a,d):self.store.execute('INSERT OR REPLACE INTO activation_checks VALUES (?,?)',(a,json.dumps(d)))
-    def activation(self,a,now):
-        if not self.config().get('activation'):return
-        o=self.store.settings()['limits'].get(a,{})
-        if not o.get('fresh') or now-o.get('observed',0)>600:return
-        rows=self.store.rows('SELECT data FROM activation_checks WHERE account=?',(a,));d=json.loads(rows[0]['data']) if rows else {'reset':o.get('resetsAt'),'state':'waiting'}
-        if not d.get('reset'):return
-        if d['state']=='waiting' and now<d['reset'] and abs((o.get('resetsAt') or d['reset'])-d['reset'])>60:
-            d['reset']=o['resetsAt'];self.save_activation(a,d)
-        if d['state']=='waiting' and now>=d['reset']+60:
-            ordinary=max((p.get('last_inference_at',0) for p in self.store.projects() if p.get('account')==a),default=0)
-            if ordinary>d['reset']:
-                d.update(state='check_due',completed=ordinary,verify_due_at=ordinary+3600,after=o,skipped='Ordinary inference already activated this window');self.save_activation(a,d);return
-            r=self.c.rpc(a);work=self.store.root/'state/activation';work.mkdir(exist_ok=True)
-            # Persist the thread before submitting a single inference.
-            t=r.call('thread/start',{'model':'gpt-6.2-sol','cwd':str(work),'approvalPolicy':'never','sandbox':'read-only','config':{'agents.enabled':False,'features.goals':False,'features.shell_tool':False,'model_reasoning_effort':'low','features.apps':False,'features.plugins':False,'skills.bundled.enabled':False,'skills.include_instructions':False}})['thread']['id']
-            d.update(state='submitting',thread=t,submitted=now);self.save_activation(a,d)
-            try:r.call('turn/start',{'threadId':t,'model':'gpt-6.2-sol','effort':'low','input':[{'type':'text','text':'Reply with exactly OK. Do not use tools.'}]})
-            except Exception as e:d['error']=str(e)
-            d['state']='pending';self.save_activation(a,d)
-        elif d['state'] in ('pending','submitting'):
-            turns=self.c.rpc(a).call('thread/turns/list',{'threadId':d['thread'],'limit':1,'itemsView':'summary'}).get('data',[])
-            if turns and turns[0]['status']=='completed':d.update(state='check_due',completed=turns[0].get('completedAt') or now,verify_due_at=(turns[0].get('completedAt') or now)+3600,after=o);self.save_activation(a,d)
-            elif now-d['submitted']>600:d.update(state='unconfirmed',reason='Activation outcome requires inspection',next_reset=o.get('resetsAt'));self.save_activation(a,d)
-        elif d['state']=='check_due' and now>=d['verify_due_at']:
-            current=o.get('resetsAt',0);expected=d['completed']+o.get('windowDurationMins',10080)*60
-            d.update(state='verified' if abs(current-expected)<300 else 'unconfirmed',checked=now,check=o,reason='Reset remains anchored to activation' if abs(current-expected)<300 else 'Reset anchor was not confirmed; inspect for manual reset or a sliding clock',next_reset=current);self.save_activation(a,d)
-        elif d['state'] in ('verified','unconfirmed') and now>=d.get('next_reset',1e20)+60:
-            d={'reset':d['next_reset'],'state':'waiting'};self.save_activation(a,d)
-        else:self.save_activation(a,d)
+    def save_activation(self, account, data):
+        self.store.execute('INSERT OR REPLACE INTO activation_checks VALUES (?,?)',
+                           (account, json.dumps(data)))
+
+    def activation(self, account, now):
+        if not self.config().get('activation'):
+            return
+        observation = self.store.settings()['limits'].get(account, {})
+        current = observation.get('resetsAt')
+        if not current or not observation.get('fresh') or now - observation.get('observed', 0) > 600:
+            return
+        rows = self.store.rows('SELECT data FROM activation_checks WHERE account=?', (account,))
+        data = json.loads(rows[0]['data']) if rows else {}
+        if not data.get('reset'):
+            data = {'state': 'waiting', 'reset': current}
+            self.save_activation(account, data)
+
+        if data['state'] in ('pending', 'submitting'):
+            turns = self.c.rpc(account).call('thread/turns/list', {
+                'threadId': data['thread'], 'limit': 1, 'itemsView': 'summary'
+            }).get('data', [])
+            if turns and turns[0]['status'] == 'completed':
+                completed = turns[0].get('completedAt') or now
+                data.update(state='check_due', completed=completed, verify_due_at=completed + 3600)
+                self.save_activation(account, data)
+                if observation['observed'] <= completed:
+                    # The regular five-minute probe may still predate this ping.
+                    observation = self.c.refresh_limits(account)
+                    current = observation.get('resetsAt')
+                    if not current or not observation.get('fresh'):
+                        return
+            elif now - data['submitted'] > 600:
+                data.update(state='unconfirmed', reason='Activation outcome requires inspection',
+                            next_reset=current)
+                self.save_activation(account, data)
+                return
+            else:
+                return
+
+        if data['state'] == 'check_due':
+            if observation['observed'] <= data['completed'] or current <= now:
+                return
+            if not data.get('next_reset'):
+                # The clock may already have been started by usage outside this app.
+                after = data.get('after', {})
+                if after.get('observed', 0) <= data['completed'] or not after.get('resetsAt'):
+                    after = observation
+                data.update(after=after, next_reset=after['resetsAt'])
+                self.save_activation(account, data)
+            if observation['observed'] < data['verify_due_at']:
+                return
+            stable = abs(current - data['next_reset']) <= 300
+            data.update(state='verified' if stable else 'unconfirmed', checked=now, check=observation,
+                        reason='Reset time held steady' if stable else 'Reset time shifted after activation')
+            self.save_activation(account, data)
+
+        expected = data.get('next_reset') or data['reset']
+        if now - data.get('submitted', 0) < 3600:
+            return
+        if now >= expected:
+            if now < expected + 60:
+                return
+            ordinary = max((p.get('last_inference_at', 0) for p in self.store.projects()
+                            if p.get('account') == account), default=0)
+            if ordinary > expected:
+                self.save_activation(account, {
+                    'state': 'check_due', 'reset': expected, 'completed': ordinary,
+                    'verify_due_at': ordinary + 3600, 'after': observation,
+                    'skipped': 'Ordinary inference already activated this window'
+                })
+                return
+        elif abs(current - expected) <= 300:
+            return
+
+        self.send_activation(account, now, expected, observation)
+
+    def send_activation(self, account, now, expected, observation):
+        rpc = self.c.rpc(account)
+        work = self.store.root / 'state/activation'
+        work.mkdir(exist_ok=True)
+        model = 'gpt-6.2-sol'
+        thread = rpc.call('thread/start', {
+            'model': model, 'cwd': str(work), 'approvalPolicy': 'never', 'sandbox': 'read-only',
+            'config': {'agents.enabled': False, 'features.goals': False, 'features.shell_tool': False,
+                       'model_reasoning_effort': 'low', 'features.apps': False, 'features.plugins': False,
+                       'skills.bundled.enabled': False, 'skills.include_instructions': False}
+        })['thread']['id']
+        # Persist the cooldown and thread before submitting, even if the RPC response is lost.
+        data = {'state': 'submitting', 'reset': expected, 'before': observation,
+                'thread': thread, 'submitted': now}
+        self.save_activation(account, data)
+        try:
+            rpc.call('turn/start', {'threadId': thread, 'model': model, 'effort': 'low',
+                     'input': [{'type': 'text', 'text': 'Reply with exactly OK. Do not use tools.'}]})
+        except Exception as error:
+            data['error'] = str(error)
+        data['state'] = 'pending'
+        self.save_activation(account, data)
