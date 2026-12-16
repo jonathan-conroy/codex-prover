@@ -2,7 +2,14 @@
 DEFAULT_HELPERS = 3
 MAX_HELPERS = 20
 
-MODEL_LABELS = {'gpt-6.2-sol': 'Sol 6.2', 'gpt-6.2-astra': 'Astra 6.2'}
+ASTRA_MODEL = 'gpt-6.3-astra'
+MODEL_LABELS = {'gpt-6.2-sol': 'Sol 6.2', ASTRA_MODEL: 'Astra 6.3'}
+MODEL_ALIASES = {'gpt-6.1-sol': 'gpt-6.2-sol', 'gpt-6-astra': ASTRA_MODEL,
+                 'gpt-6.2-astra': ASTRA_MODEL}
+
+
+def current_model(model):
+    return MODEL_ALIASES.get(model, model)
 
 
 def work_time(intervals,active_threads,now):

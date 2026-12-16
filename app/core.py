@@ -15,12 +15,13 @@ from protocol import RPC, RPCRejected
 from activity import build_activity
 from pdf_refs import references
 from snapshot_storage import object_file
-from ui import DEFAULT_HELPERS, session_control, validate_helper_count, validate_model
+from ui import (ASTRA_MODEL, DEFAULT_HELPERS, MODEL_ALIASES, current_model,
+                session_control, validate_helper_count, validate_model)
 from config import APP_ROOT, ROOT, RUNTIME_UNIT, runtime_memory_file
 
 ACCOUNTS = {chr(code): str(ROOT / 'accounts' / chr(code)) for code in range(ord('a'), ord('z')+1)}
 DISCUSSION_FILE_POLICY_VERSION = 2
-DISCUSSION_MODEL = 'gpt-6.2-astra'
+DISCUSSION_MODEL = ASTRA_MODEL
 RESEARCH_SUBAGENT_MODEL = 'gpt-6.2-sol'
 
 
@@ -127,26 +128,29 @@ class Store:
         self.upgrade_model_defaults()
 
     def upgrade_model_defaults(self):
-        aliases={'gpt-6.1-sol':'gpt-6.2-sol','gpt-6-astra':'gpt-6.2-astra'}
         # Update project preferences in place, preserving display order and session history.
         with self.db() as db:
+            for old, new in MODEL_ALIASES.items():
+                for field in ('$.model', '$.subagent_model'):
+                    db.execute("UPDATE projects SET data=json_set(data,?,?) WHERE json_extract(data,?)=?",
+                               (field, new, field, old))
             db.execute("""UPDATE projects SET data=json_set(data,'$.subagent_model',?)
                           WHERE json_extract(data,'$.subagent_model') IS NULL""", (RESEARCH_SUBAGENT_MODEL,))
             db.execute("""UPDATE projects SET data=json_set(data,'$.effort','max')
                           WHERE json_extract(data,'$.effort') IS NOT 'max'""")
         for p in self.projects():
-            if p.get('model') in aliases:
-                p['model']=aliases[p['model']]
-                self.save(p)
             roles=self.root/'projects'/p['id']/'workspace/.codex/agents'
             for name in ('math_helper','math_referee'):
                 path=roles/(name+'.toml')
                 if path.is_file() and not path.is_symlink():
-                    old=path.read_text();new=old.replace('gpt-6.1-sol','gpt-6.2-sol').replace('GPT-6.1 Sol','GPT-6.2 Sol')
+                    old = path.read_text()
+                    new = old.replace('GPT-6.1 Sol','GPT-6.2 Sol').replace('GPT-6.2 Astra','GPT-6.3 Astra')
+                    for source, target in MODEL_ALIASES.items():
+                        new = new.replace(source, target)
                     if new!=old:path.write_text(new)
         with self.db() as db:
             if db.execute("SELECT 1 FROM sqlite_master WHERE name='queue_entries'").fetchone():
-                for old,new in aliases.items():db.execute('UPDATE queue_entries SET model=? WHERE model=?',(new,old))
+                for old,new in MODEL_ALIASES.items():db.execute('UPDATE queue_entries SET model=? WHERE model=?',(new,old))
 
     @contextmanager
     def db(self):
@@ -531,7 +535,7 @@ class Controller:
             reopening_resolved = self.research_status(p) == 'resolved'
             account = p.get('selected_account') or self.store.settings()['account']
             session_settings = dict(model=p['model'], effort='max', hours=p['hours'], helpers=p['helpers'])
-            helper_override = helper_model
+            helper_override = current_model(helper_model)
             referee_model = p['subagent_model']
             helper_model = helper_override or referee_model
             if queue_run_id:
@@ -737,12 +741,12 @@ class Controller:
             record=json.loads(rows[0]['data']) if rows else {}
             session_settings = dict(p, effort='max')
             referee_model = p['subagent_model']
-            helper_model = record.get('helper_model_override') or referee_model
+            helper_model = current_model(record.get('helper_model_override')) or referee_model
             # Only newer queued sessions pin all models for the whole session.
-            if record.get('queue_run_id') and 'helpers' in record and record.get('referee_model') == 'gpt-6.2-astra':
-                session_settings = dict(record, effort='max')
-                helper_model = record['subagent_model']
-                referee_model = record['referee_model']
+            if record.get('queue_run_id') and 'helpers' in record and current_model(record.get('referee_model')) == ASTRA_MODEL:
+                session_settings = dict(record, model=current_model(record['model']), effort='max')
+                helper_model = current_model(record['subagent_model'])
+                referee_model = current_model(record['referee_model'])
             helper_count = session_settings['helpers']
             count_changed = record.get('helpers', DEFAULT_HELPERS) != helper_count
             if count_changed:
@@ -776,7 +780,8 @@ class Controller:
             p.update(state='running',reason='',last_resume=request_id)
             self.store.save(p)
             if rows:
-                record.update(helpers=helper_count, subagent_model=helper_model, referee_model=referee_model)
+                record.update(helpers=helper_count, subagent_model=helper_model, referee_model=referee_model,
+                              confirmed_model=session_settings['model'])
                 record.pop('ended',None);record.pop('allowance_end',None)
                 record.setdefault('events',[]).append({'kind':'resumed','at':now})
                 self.store.execute('UPDATE sessions SET data=? WHERE id=?',(json.dumps(record),p['session']))

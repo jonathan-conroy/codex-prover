@@ -5,11 +5,13 @@ import time
 import uuid
 from pathlib import Path
 
+from ui import ASTRA_MODEL, current_model
+
 # Weekly percentage points per project-hour, normalized to Gmail's allowance.
 # All-Astra seed: 48 + 12 + 55 points over 24.7 project-hours (Nov 19-23).
-MANUAL_RATES = {'gpt-6.2-sol': 1.5747, 'gpt-6.2-astra': 3.8300}
+MANUAL_RATES = {'gpt-6.2-sol': 1.5747, ASTRA_MODEL: 3.8300}
 QUEUE_RATE = 4.7
-QUEUE_MODEL = 'gpt-6.2-astra'
+QUEUE_MODEL = ASTRA_MODEL
 QUEUE_HOURS = 5
 QUEUE_PARALLELISM = 3
 BUSY=('running','starting','finishing')
@@ -78,7 +80,7 @@ class Scheduler:
         # Older queue sessions did not override the project model or referee.
         if project.get('queue_run_id'):
             rows = self.store.rows('SELECT data FROM sessions WHERE id=?', (project.get('session'),))
-            if rows and json.loads(rows[0]['data']).get('referee_model') == QUEUE_MODEL:
+            if rows and current_model(json.loads(rows[0]['data']).get('referee_model')) == QUEUE_MODEL:
                 return QUEUE_RATE
         return MANUAL_RATES.get(project['model'], MANUAL_RATES['gpt-6.2-sol'])
 

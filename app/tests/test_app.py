@@ -487,18 +487,18 @@ def test_discussion_uses_astra_extra_high_on_new_and_resumed_threads(c):
     c.discuss(p['id'],'First question','first-request')
     c.store.execute("UPDATE threads SET model='gpt-6.2-sol' WHERE id='discussion-thread'")
     c.discuss(p['id'],'Second question','second-request')
-    assert c.store.rows("SELECT model FROM threads WHERE id='discussion-thread'")[0]['model']=='gpt-6.2-astra'
+    assert c.store.rows("SELECT model FROM threads WHERE id='discussion-thread'")[0]['model']=='gpt-6.3-astra'
     for method,args in calls:
         if method in ('thread/start','thread/resume'):
-            assert args['model']=='gpt-6.2-astra'
+            assert args['model']=='gpt-6.3-astra'
             assert args['config']['model_reasoning_effort']=='xhigh'
             assert args['config']['features.shell_tool'] is True
             assert args['sandbox']=='workspace-write'
             assert args['cwd'].endswith('/discussion-work')
         if method=='turn/start':
             assert args['threadId']=='discussion-thread'
-            assert args['model']=='gpt-6.2-astra'
-            assert args['collaborationMode']['settings']=={'model':'gpt-6.2-astra','reasoning_effort':'xhigh'}
+            assert args['model']=='gpt-6.3-astra'
+            assert args['collaborationMode']['settings']=={'model':'gpt-6.3-astra','reasoning_effort':'xhigh'}
             assert args['effort']=='xhigh'
             assert args['cwd'].endswith('/discussion-work')
     assert sum(method=='thread/start' for method,_ in calls)==1

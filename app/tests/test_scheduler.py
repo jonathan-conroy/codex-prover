@@ -18,7 +18,7 @@ class Native:
     def __init__(self):self.n=0;self.calls=[];self.settings={}
     def call(self,m,a=None):
         self.calls.append((m,a))
-        if m=='model/list':return {'data':[{'id':model,'supportedReasoningEfforts':[{'reasoningEffort':'max'}]} for model in ['gpt-6.2-sol','gpt-6.2-astra']]}
+        if m=='model/list':return {'data':[{'id':model,'supportedReasoningEfforts':[{'reasoningEffort':'max'}]} for model in ['gpt-6.2-sol','gpt-6.3-astra']]}
         if m=='thread/start':self.n+=1;return {'thread':{'id':f'lead{self.n}'}}
         if m=='thread/settings/update':self.settings[a['threadId']]=a
         if m=='thread/resume' and a['threadId'] in self.settings:
@@ -72,10 +72,10 @@ def test_forecast_ratio_and_external_usage(c):
 
 def test_model_update_before_activation(c):
     r=Native();c.rpc=lambda *a:r;c.refresh_limits=lambda *a:None
-    p=c.create('M','P',model='gpt-6.2-astra');c.start(p['id'],'one')
+    p=c.create('M','P',model='gpt-6.3-astra');c.start(p['id'],'one')
     methods=[x[0] for x in r.calls]
     assert methods.index('thread/settings/update')<methods.index('thread/goal/set')
-    session=json.loads(c.store.rows('SELECT data FROM sessions')[0]['data']);assert session['confirmed_model']=='gpt-6.2-astra'
+    session=json.loads(c.store.rows('SELECT data FROM sessions')[0]['data']);assert session['confirmed_model']=='gpt-6.3-astra'
 
 def test_old_goal_cannot_finish_new_session(c):
     p=c.create('Old','P');p.update(thread='new',state='running');c.store.save(p)
@@ -182,7 +182,7 @@ def test_queued_astra_settings_are_scoped_to_the_session(c):
     assert queued['deadline'] == reset and queued['hours'] == 1 and queued['helpers'] == 8
     assert queued['model'] == 'gpt-6.2-sol'
     params = next(params for method, params in native.calls if method == 'thread/start')
-    assert params['model'] == 'gpt-6.2-astra'
+    assert params['model'] == 'gpt-6.3-astra'
     assert params['config']['agents.max_concurrent_threads_per_session'] == 8
 
     def check_roles(expected):
@@ -190,10 +190,14 @@ def test_queued_astra_settings_are_scoped_to_the_session(c):
         for filename in ('math_helper.toml','math_referee.toml'):
             assert tomllib.loads((folder/filename).read_text())['model'] == expected
 
-    check_roles('gpt-6.2-astra')
+    check_roles('gpt-6.3-astra')
     c.pause(ident)
+    # Simulate resuming a queued session originally started before the upgrade.
+    c.store.execute("UPDATE sessions SET data=replace(data,'gpt-6.3-astra','gpt-6.2-astra') WHERE id=?",
+                    (queued['session'],))
     c.resume(ident, 'queued-resume')
-    check_roles('gpt-6.2-astra')
+    assert [args['model'] for method, args in native.calls if method == 'thread/settings/update'][-1] == 'gpt-6.3-astra'
+    check_roles('gpt-6.3-astra')
     c.pause(ident)
     manual = c.start(ident, 'manual')
     assert manual['account'] == 'a' and manual['deadline']-manual['started'] == 3600
@@ -201,6 +205,10 @@ def test_queued_astra_settings_are_scoped_to_the_session(c):
 
 
 def test_model_migration_preserves_historical_records(c):
+    astra = c.create('Existing Astra project', 'P')
+    astra.update(model='gpt-6.2-astra', subagent_model='gpt-6.2-astra')
+    c.store.save(astra)
+    c.write_research_roles(c.workspace(astra), astra['subagent_model'], astra['subagent_model'])
     p=c.create('Migration','P');p.update(model='gpt-6-astra', effort='high')
     del p['subagent_model']
     c.store.save(p)
@@ -209,8 +217,12 @@ def test_model_migration_preserves_historical_records(c):
     c.store.execute('INSERT INTO sessions VALUES (?,?,?)',('old',p['id'],historical))
     role=c.workspace(p)/'.codex/agents/math_helper.toml';role.write_text('model = "gpt-6.1-sol"\n')
     c.store.upgrade_model_defaults();c.store.upgrade_model_defaults()
+    upgraded = c.store.get(astra['id'])
+    assert upgraded['model'] == upgraded['subagent_model'] == 'gpt-6.3-astra'
+    for name in ('math_helper.toml', 'math_referee.toml'):
+        assert 'gpt-6.3-astra' in (c.workspace(astra)/'.codex/agents'/name).read_text()
     saved = c.store.get(p['id'])
-    assert (saved['model'], saved['effort'], saved['subagent_model']) == ('gpt-6.2-astra', 'max', 'gpt-6.2-sol')
+    assert (saved['model'], saved['effort'], saved['subagent_model']) == ('gpt-6.3-astra', 'max', 'gpt-6.2-sol')
     assert c.store.rows('SELECT model FROM queue_entries')[0]['model']=='gpt-6.2-sol'
     assert 'gpt-6.2-sol' in role.read_text()
     assert c.store.rows("SELECT data FROM sessions WHERE id='old'")[0]['data']==historical
@@ -271,7 +283,7 @@ def test_subagents_use_sol_on_astra_start_and_resume(c):
     native = Native()
     c.rpc = lambda *args: native
     c.refresh_limits = lambda *args: None
-    project = c.create('Astra lead', 'P', model='gpt-6.2-astra')
+    project = c.create('Astra lead', 'P', model='gpt-6.3-astra')
     ident = project['id']
     roles = c.workspace(project)/'.codex/agents'
 
@@ -284,7 +296,7 @@ def test_subagents_use_sol_on_astra_start_and_resume(c):
     check_roles()
     c.start(ident, 'astra-start')
     start = next(params for method, params in native.calls if method == 'thread/start')
-    assert start['model'] == 'gpt-6.2-astra'
+    assert start['model'] == 'gpt-6.3-astra'
     assert start['config']['agents.default_subagent_model'] == 'gpt-6.2-sol'
     check_roles()
 
@@ -293,17 +305,17 @@ def test_subagents_use_sol_on_astra_start_and_resume(c):
     # Recreate the saved configuration from a session that inherited the lead model.
     session_id = project['session']
     record = json.loads(c.store.rows('SELECT data FROM sessions WHERE id=?',(session_id,))[0]['data'])
-    record['subagent_model'] = 'gpt-6.2-astra'
+    record['subagent_model'] = 'gpt-6.3-astra'
     c.store.execute('UPDATE sessions SET data=? WHERE id=?',(json.dumps(record), session_id))
     for role in roles.glob('*.toml'):
-        role.write_text(role.read_text().replace('gpt-6.2-sol', 'gpt-6.2-astra'))
+        role.write_text(role.read_text().replace('gpt-6.2-sol', 'gpt-6.3-astra'))
 
     native.calls.clear()
     c.resume(ident, 'astra-resume')
     check_roles()
     method, params = native.calls[0]
     assert method == 'thread/resume'
-    assert params['model'] == 'gpt-6.2-astra'
+    assert params['model'] == 'gpt-6.3-astra'
     assert params['config']['agents.default_subagent_model'] == 'gpt-6.2-sol'
     assert any(method == 'thread/inject_items' and 'spawn fresh helpers' in str(params)
                for method, params in native.calls)
@@ -322,7 +334,7 @@ def test_project_subagent_choice_on_create_and_paused_settings(c):
     assert 'name="subagent_model"' in form and 'name="effort"' not in form
     with client.session_transaction() as session:
         csrf = {'X-CSRF-Token': session['csrf']}
-    sol, astra = 'gpt-6.2-sol', 'gpt-6.2-astra'
+    sol, astra = 'gpt-6.2-sol', 'gpt-6.3-astra'
     form = {'title':'Independent choices', 'model':sol, 'subagent_model':astra, 'effort':'low'}
     assert client.post('/projects', data=form, headers=csrf).status_code == 302
     p = c.store.projects()[0]
@@ -404,7 +416,7 @@ def test_batch_followups_wait_for_workers_skip_resolved_and_override_one_session
     native = Native()
     c.rpc = lambda *args: native
     c.refresh_limits = lambda *args: None
-    projects = [c.create(name, 'P', model='gpt-6.2-astra') for name in ('Open', 'Resolved')]
+    projects = [c.create(name, 'P', model='gpt-6.3-astra') for name in ('Open', 'Resolved')]
     for p in projects:
         p.update(state='running', account='a', session='old-'+p['id'])
         c.store.save(p)
@@ -432,18 +444,18 @@ def test_batch_followups_wait_for_workers_skip_resolved_and_override_one_session
         folder = c.workspace(first)/'.codex/agents'
         return [tomllib.loads((folder/(r+'.toml')).read_text())['model'] for r in ('math_helper','math_referee')]
 
-    assert roles() == ['gpt-6.2-astra', 'gpt-6.2-sol']
+    assert roles() == ['gpt-6.3-astra', 'gpt-6.2-sol']
     start = next(params for method, params in native.calls if method == 'thread/start')
-    assert start['config']['agents.default_subagent_model'] == 'gpt-6.2-astra'
+    assert start['config']['agents.default_subagent_model'] == 'gpt-6.3-astra'
     assert start['config']['agents.max_concurrent_threads_per_session'] == 3
-    assert any('gpt-6.2-astra for research helpers' in str(params) for method, params in native.calls if method == 'thread/inject_items')
+    assert any('gpt-6.3-astra for research helpers' in str(params) for method, params in native.calls if method == 'thread/inject_items')
     # Reconcile a lost acknowledgement, then resume the successor and start a later ordinary session.
     c.store.execute("UPDATE session_followups SET status='waiting' WHERE project=?", (first['id'],))
     c.scheduler.start_followups()
     assert c.store.get(first['id'])['session'] == launched['session']
     c.pause(first['id'])
     c.resume(first['id'],'resume-override')
-    assert roles() == ['gpt-6.2-astra','gpt-6.2-sol']
+    assert roles() == ['gpt-6.3-astra','gpt-6.2-sol']
     c.pause(first['id'])
     c.start(first['id'],'ordinary')
     assert roles() == ['gpt-6.2-sol','gpt-6.2-sol']
